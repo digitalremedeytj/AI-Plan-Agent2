@@ -29,6 +29,7 @@ import { buildTopicInput, normalizeTopicTags, TOPIC_BATCH, TOPIC_SYSTEM_INSTRUCT
 import { ASK_SYSTEM_INSTRUCTION, askBlocksAsText, askKnownText, askResponseSchema, buildAskDatasets, buildAskInput, resolveAskBlocks, sanitizeAskTurns } from "./src/scoutReview/scoutAsk";
 import { filterScoutLogs, sanitizeReviewFilters } from "./src/scoutReview/scoutReviewData";
 import { buildDashboard, planBudgetFields } from "./src/usage/dashboard";
+import { BUDGET_LOOKBACK_DAYS, EXPORT_MAX_DAYS, buildDailyExport, datesBetween, parseExportDate } from "./src/usage/dailyExport";
 import { backfillUsageFromPlans } from "./src/usage/backfill";
 import { holdOpenForLongRequest, sendLongRequestProgress } from "./src/server/longRequest";
 import { DEFAULT_CANONICAL_ORIGIN, canonicalRedirect } from "./src/server/canonicalHost";
@@ -539,6 +540,8 @@ const PUBLIC_API_PATHS = new Set([
   "/api/share/plan",
   // Authorizes itself: a session or a dashboard link key.
   "/api/dashboard/data",
+  // Authorizes itself, and only with ANALYTICS_EXPORT_KEY: never a session or a dashboard link.
+  "/api/analytics/daily",
   "/api/summarize-publisher-insights",
   "/api/personas/generate-slide",
   "/api/channels/generate-slide",
@@ -828,6 +831,56 @@ app.get("/api/dashboard/data", async (req, res) => {
   } catch (err: any) {
     console.error("[DASHBOARD] Could not build the dashboard:", err);
     res.status(500).json({ error: "The dashboard could not be loaded.", details: err?.message || String(err) });
+  }
+});
+
+// ---- Product Analytics daily export ----
+// The hub (an Apps Script job) pulls one summary row per day, hourly, refetching the last 7 days
+// (src/usage/dailyExport.ts, documentation/ANALYTICS.md). Its only way in is the
+// x-analytics-key header: a session or dashboard link does not open it, since the response lists
+// people's emails. Unset key means the export is off.
+function analyticsKeyMatches(provided: string): boolean {
+  const expected = (process.env.ANALYTICS_EXPORT_KEY || "").trim();
+  if (!expected || !provided) return false;
+  // Hashing first gives equal lengths, so timingSafeEqual does not leak the key's length either.
+  const digest = (value: string) => crypto.createHash("sha256").update(value).digest();
+  return crypto.timingSafeEqual(digest(provided), digest(expected));
+}
+
+app.get("/api/analytics/daily", async (req, res) => {
+  res.set("X-Robots-Tag", "noindex, nofollow");
+  res.set("Cache-Control", "no-store");
+  if (!(process.env.ANALYTICS_EXPORT_KEY || "").trim()) {
+    res.status(503).json({ error: "The analytics export is not configured." });
+    return;
+  }
+  if (!analyticsKeyMatches(String(req.get("x-analytics-key") || "").trim())) {
+    res.status(401).json({ error: "A valid x-analytics-key header is required." });
+    return;
+  }
+  const from = parseExportDate(req.query.from);
+  const to = parseExportDate(req.query.to);
+  if (!from || !to) {
+    res.status(400).json({ error: "from and to must be dates as YYYY-MM-DD." });
+    return;
+  }
+  if (from > to) {
+    res.status(400).json({ error: "from must not be after to." });
+    return;
+  }
+  if (datesBetween(from, to).length > EXPORT_MAX_DAYS) {
+    res.status(400).json({ error: `At most ${EXPORT_MAX_DAYS} days per request.` });
+    return;
+  }
+  try {
+    const storage = await getStorage();
+    // A day before `from` in UTC covers Denver's offset; the lookback is for the budget dedupe.
+    const since = new Date(Date.parse(`${from}T00:00:00Z`) - (BUDGET_LOOKBACK_DAYS + 1) * 24 * 60 * 60 * 1000).toISOString();
+    const [events, config, people] = await Promise.all([storage.listUsageEvents(since), storage.getDashboardConfig(), loadPeopleIndex()]);
+    res.json(buildDailyExport(events, from, to, config, people));
+  } catch (err: any) {
+    console.error("[ANALYTICS] Could not build the daily export:", err);
+    res.status(500).json({ error: "The daily export could not be built." });
   }
 });
 

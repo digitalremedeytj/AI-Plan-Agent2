@@ -193,3 +193,47 @@ number (`dashboard_config/current`). The Usage tab itself still shows them.
 a backfilled generation, dated and attributed as the plan was, and every plan with a share
 token into a share-link event dated by the plan's last update. Client views cannot be
 backfilled; they were not recorded before this feature. Running it again adds nothing.
+
+## Product Analytics daily export (`/api/analytics/daily`)
+
+Digital Remedy's Product Analytics hub pulls one summary row per day from each product, following
+its Product Metrics Standard (level 2). This app computes the rows itself, in
+`src/usage/dailyExport.ts`, from the same usage log and the same rules as the dashboard above, so
+a day here matches that day on `/dashboard`. The hub never re-derives the numbers.
+
+```
+GET /api/analytics/daily?from=2026-12-01&to=2026-12-03
+x-analytics-key: <ANALYTICS_EXPORT_KEY>
+```
+
+- **Access** is the `x-analytics-key` header only, compared in constant time with the
+  `ANALYTICS_EXPORT_KEY` secret. A session or a dashboard link does not open it, because the rows
+  carry people's emails. Unset key: the endpoint answers 503 and is off. Generate a key with
+  `openssl rand -base64 32`, set it in the AI Studio Secrets panel, and give the same value to the
+  hub's script property. Rotating it means changing both.
+- **Range:** `from` and `to` are dates (`YYYY-MM-DD`), inclusive, at most 400 days; anything else
+  is a 400. Every date in the range is returned, zeros included: a missing day means "not
+  fetched", never "no use". The hub refetches the last 7 days every hour, so late events land.
+- **Days are America/Denver days** for every product (DST handled by the timezone database), not
+  the viewer's timezone the dashboard uses. A week on the dashboard viewed from New York can
+  therefore differ slightly at its edges.
+
+| Field | Meaning here |
+| --- | --- |
+| `standard`, `product`, `timezone` | `1`, `ai-plan-agent`, `America/Denver` |
+| `unit` | `{ name: "plans", label: "Plans generated" }` |
+| `hoursMethod` | From the dashboard's hours per plan, e.g. `1 h per plan generated`. The current setting applies to every day, as on the dashboard |
+| `date` | The Denver calendar day |
+| `people` | Lowercase work emails of people with at least one use that day. Old typed names resolve through the people directory; a name nobody claims (an unmerged team-password sign-in) still counts in `units` and `uses` but is not listed |
+| `units` | Plans generated: successful generation runs, regenerations included, as the dashboard counts them |
+| `hoursSaved` | `units` × hours per plan |
+| `uses` | Meaningful actions: generation runs (failed ones too), exports, AI slides, share links created, ScoutAI questions and applies, QA audits, executive briefs, segments, campaign recaps, media plan, performance and partner research uploads, partner research added, content rewrites. Not sign-ins, settings saves, plan opens or saves, plan deletes, link revokes, planners previewing their own link, client views, or ScoutAI review questions |
+| `successes` / `failures` | Generation runs that delivered a plan / failed or timed out |
+| `extra.budgetPlanned` | Media budget planned, with the dashboard's 24-hour same person, advertiser and budget dedupe (runs up to 30 days before `from` are read so the first morning dedupes correctly) |
+| `extra.clientViews` | Share-link opens by clients (not planners), as on the dashboard |
+| `extra.shareLinksCreated` | Share links created |
+| `extra.advertisers` | Distinct advertisers with a plan generated that day |
+
+Excluded names (Settings → Dashboard) are dropped from every field, as on the dashboard. People
+set to open unchecked on the dashboard (`offDashboardByDefault`) are **not** excluded: that is a
+view default, not a test account.

@@ -239,11 +239,14 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-const isGenerated = (e: UsageEvent) => e.action === "plan_generate" && e.ok !== false;
-const isClientView = (e: UsageEvent) => e.action === "share_view" && e.detail !== "staff_preview";
+export const isGenerated = (e: UsageEvent) => e.action === "plan_generate" && e.ok !== false;
+export const isClientView = (e: UsageEvent) => e.action === "share_view" && e.detail !== "staff_preview";
 
-/** Generations that add media budget: the first run of each brief in a rolling day. */
-function budgetCountingRuns(generations: UsageEvent[]): Set<string> {
+/**
+ * Generations that add media budget: the first run of each brief in a rolling day. Shared with
+ * the daily analytics export (dailyExport.ts), so its budget matches this page's.
+ */
+export function budgetCountingRuns(generations: UsageEvent[]): Set<string> {
   const lastSeen = new Map<string, number>();
   const counted = new Set<string>();
   for (const e of generations) {
