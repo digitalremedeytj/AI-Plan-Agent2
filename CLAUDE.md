@@ -122,6 +122,9 @@ src/scoutReview/        The ScoutAI review page (/scout-review), admin-only: eve
                         questions and answers, the admin's own rating, and Ask (questions about
                         the log; counts come from scoutAsk.ts, never from the model).
 src/components/         Extracted UI (SettingsDrawer, charts, tabs).
+src/components/help/    The in-app Help drawer. One guide per tab, listed in HelpDrawer.tsx. Guides quote
+                        button names, so renaming a button or changing how a feature works means
+                        updating its guide too.
 documentation/          Technical guides. SHARED_PLANS_AND_SETTINGS.md is the
                         storage/auth reference.
 ```

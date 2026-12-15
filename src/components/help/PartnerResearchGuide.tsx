@@ -1,0 +1,386 @@
+import React from "react";
+import { AlertTriangle, ArrowDown, ArrowRight, Check, CheckCircle2, Eye, FileUp, ListChecks, Lock, Pin, Share2, Sparkles, Tag, XCircle } from "lucide-react";
+import * as api from "../../api/client";
+import { MAX_PINNED_FIGURES, MAX_RESEARCH_FILES, PARTNER_PROVIDERS, type PartnerProvider, type PartnerProviderId } from "../../research/partnerData";
+import { STALE_AFTER_MONTHS } from "../../research/libraryHealth";
+import { CHART_KIND_LABELS, MAX_CHARTS, type PartnerChart } from "../../research/partnerCharts";
+import { PartnerChartsPanel } from "../PartnerChartsPanel";
+import { PartnerLogo } from "../PartnerLogo";
+import { Example, Question, Steps, Subhead, Tip, Topic, Ui, type HelpTopic } from "./helpParts";
+
+// How partner research works, for the people who sell and plan with it. Button and field names must
+// read exactly as they do on screen; limits come from the code so the guide cannot fall behind them.
+
+export const PARTNER_RESEARCH_TOPICS: HelpTopic[] = [
+  { id: "overview", title: "How it works" },
+  { id: "partners", title: "Which partner to use" },
+  { id: "new-plan", title: "Use it in a new plan" },
+  { id: "existing-plan", title: "Add it to a finished plan" },
+  { id: "upload", title: "Upload research" },
+  { id: "review", title: "Review the figures" },
+  { id: "labels", title: "Label it" },
+  { id: "on-the-plan", title: "What you get on the plan" },
+  { id: "index", title: "Explain an index" },
+  { id: "client", title: "What clients see" },
+  { id: "current", title: "Keep it current" },
+  { id: "questions", title: "Common questions" },
+];
+
+const FLOW = [
+  { icon: FileUp, title: "Upload", text: "Add the partner's file", topic: "upload" },
+  { icon: ListChecks, title: "Review", text: "Approve the figures", topic: "review" },
+  { icon: Tag, title: "Label", text: "Say who it can help", topic: "labels" },
+  { icon: Sparkles, title: "Use", text: "Tick it for a plan", topic: "new-plan" },
+  { icon: Share2, title: "Share", text: "The client sees the source", topic: "client" },
+];
+
+const GOOD_FOR: Array<{ id: PartnerProviderId; answers: string; ask: string }> = [
+  { id: "gwi", answers: "What people think, watch and buy, and how they find brands", ask: "What does this audience care about?" },
+  { id: "resonate", answers: "Values, motivations and life stage, often by market", ask: "Why would they switch, and who is about to?" },
+  { id: "mediaradar", answers: "What competitors spend, by channel, market and month", ask: "Where are competitors advertising?" },
+  { id: "statista", answers: "The size and growth of a market or industry", ask: "How big is the opportunity?" },
+  { id: "census", answers: "Households, income, devices and internet access", ask: "Who lives in this market?" },
+];
+
+const point = (label: string, value: number, display: string, statement: string) => ({ factId: label, label, value, display, statement });
+const EXAMPLE_CHARTS: PartnerChart[] = [
+  {
+    id: "a", kind: "index", title: "What sets movers apart", datasetId: "x", provider: "resonate", providerLabel: "Resonate", scope: "Detroit residents, compared with all online adults", period: "2026",
+    points: [point("Plan to move", 190, "190", "Detroit residents planning to move indexed at 190."), point("Work from home", 135, "135", "Detroit residents who work from home indexed at 135."), point("Own their home", 80, "80", "Detroit residents who own their home indexed at 80.")],
+  },
+  {
+    id: "b", kind: "shares", title: "What they look for in a provider", datasetId: "x", provider: "resonate", providerLabel: "Resonate", scope: "Detroit residents", period: "2026",
+    points: [point("Cost", 53, "53%", "53% of Detroit residents look for cost."), point("Speed", 41, "41%", "41% of Detroit residents look for speed."), point("Reliability", 28, "28%", "28% of Detroit residents look for reliability.")],
+  },
+];
+
+export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void }) {
+  // The logos an admin has uploaded; the names stand in until they load.
+  const [providers, setProviders] = React.useState<PartnerProvider[]>(PARTNER_PROVIDERS);
+  React.useEffect(() => { api.getPartnerProviders().then((r) => setProviders(r.providers)).catch(() => {}); }, []);
+  const logo = (id: PartnerProviderId, size: "sm" | "md" = "sm") => <PartnerLogo provider={providers.find((p) => p.id === id) ?? PARTNER_PROVIDERS.find((p) => p.id === id)!} size={size} />;
+
+  return (
+    <>
+      <Topic id="overview" title="Back a plan with research the client can trust" intro="Partner research puts real figures from GWI, Resonate, MediaRadar, Statista and the Census into your plan, with the partner's name beside each one. A person approves every figure before a plan can use it.">
+        <ol className="grid gap-2 sm:grid-cols-5">
+          {FLOW.map((step, i) => (
+            <li key={step.title} className="relative">
+              <button type="button" onClick={() => goTo(step.topic)} className="flex h-full w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40 cursor-pointer sm:flex-col sm:items-start sm:gap-2">
+                <step.icon className="h-5 w-5 shrink-0 text-indigo-600" aria-hidden />
+                <span>
+                  <span className="block text-sm font-bold text-slate-900">{i + 1}. {step.title}</span>
+                  <span className="block text-xs leading-snug text-slate-500">{step.text}</span>
+                </span>
+              </button>
+              {i < FLOW.length - 1 && <ArrowRight aria-hidden className="absolute -right-[13px] top-1/2 z-10 hidden h-4 w-4 -translate-y-1/2 rounded-full bg-white text-slate-400 sm:block" />}
+            </li>
+          ))}
+        </ol>
+        <p>Steps 1 to 3 happen once for each file. After that, anyone on the team can use the research in any plan it suits.</p>
+
+        <Example caption="One figure, from the partner's file to your client.">
+          <div className="grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr_auto_1.2fr]">
+            <Stage label="In the partner's file">
+              <table className="w-full text-xs"><tbody>
+                <tr className="text-slate-400"><td className="py-0.5">Detroit</td><td className="text-right">Index</td></tr>
+                <tr><td className="py-0.5">Plan to move</td><td className="text-right"><span className="rounded bg-amber-200 px-1 font-bold text-slate-900">190</span></td></tr>
+                <tr className="text-slate-400"><td className="py-0.5">Rent a home</td><td className="text-right">121</td></tr>
+              </tbody></table>
+            </Stage>
+            <Arrow />
+            <Stage label="In the library">
+              <p className="text-xs text-slate-700">Detroit residents planning to move indexed at 190.</p>
+              <span className="mt-2 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-bold text-emerald-700"><CheckCircle2 className="h-3 w-3" aria-hidden /> Approved</span>
+            </Stage>
+            <Arrow />
+            <Stage label="In the plan">
+              <p className="text-xs text-slate-700">“Detroit residents are <b>1.9x as likely</b> as average to be planning a move, according to <b>Resonate</b>.”</p>
+            </Stage>
+          </div>
+        </Example>
+      </Topic>
+
+      <Topic id="partners" title="Which partner to use" intro="Start from the question you need to answer.">
+        <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200">
+          {GOOD_FOR.map((p) => (
+            <li key={p.id} className="grid gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[7rem_1fr] sm:items-center">
+              <span>{logo(p.id, "md")}</span>
+              <span>
+                <span className="block font-semibold text-slate-900">{p.ask}</span>
+                <span className="block text-xs text-slate-500">{p.answers}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Tip>Two partners together make a stronger case than one. For example, use MediaRadar to show where competitors spend and Resonate to show why the audience is open to switching.</Tip>
+      </Topic>
+
+      <Topic id="new-plan" title="Use it in a new plan" intro="Everything is in the Partner research box on the Brief tab, below the advertiser's name.">
+        <Steps>
+          <p>Enter the advertiser and check the <Ui>Vertical</Ui>. It is filled in for you, and it helps find research that fits.</p>
+          <p>Tick the research you want. Approved research made for this advertiser is already ticked.</p>
+          <p>Open <Ui>Preview figures</Ui> to see which figures are expected to be used. Pin any the plan should include.</p>
+          <p>Generate the plan as usual.</p>
+        </Steps>
+        <Example caption="Suggestions are never ticked for you, because the research was made for someone else.">
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+            <Tick on><span className="mr-1 inline-flex align-middle">{logo("resonate")}</span> <b>Home internet audience</b> <span className="text-slate-500">· 64 approved figures</span></Tick>
+            <p className="flex items-center gap-1 pt-1 font-semibold text-indigo-700"><Sparkles className="h-3 w-3" aria-hidden /> Suggested for this brief</p>
+            <Tick><span className="mr-1 inline-flex align-middle">{logo("mediaradar")}</span> <b>Telecom competitor spend</b> <span className="text-slate-500">· 40 approved figures</span><span className="block text-[11px] text-indigo-600">Telecommunications · about home internet · covers Detroit</span></Tick>
+          </div>
+        </Example>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Subhead>When something is suggested</Subhead>
+            <p className="mt-1">The topic or market has to fit your brief. Being in the same vertical is not enough. The line under each suggestion says why it was picked.</p>
+          </div>
+          <div>
+            <Subhead><span className="inline-flex items-center gap-1.5"><Pin className="h-3.5 w-3.5 text-indigo-600" aria-hidden /> Pin your must-haves</span></Subhead>
+            <p className="mt-1">A plan has limited room, so it uses the figures closest to the brief. Pin up to {MAX_PINNED_FIGURES} to make sure they are considered. You are told if one is missed.</p>
+          </div>
+        </div>
+      </Topic>
+
+      <Topic id="existing-plan" title="Add it to a finished plan" intro="No need to start again. You choose each change before anything is saved.">
+        <Steps>
+          <p>Open the plan, scroll to the end and click <Ui>Add Partner Research</Ui>. If the plan already has some, click <Ui>Update research</Ui> in its Data Partners section.</p>
+          <p>Tick the research and click <Ui>Prepare changes</Ui>. This takes a minute or two.</p>
+          <p>Go through what is offered, then click <Ui>Add to plan</Ui>.</p>
+        </Steps>
+        <div className="overflow-x-auto rounded-2xl border border-slate-200">
+          <table className="w-full min-w-[30rem] text-left text-sm">
+            <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-2 font-semibold">What is offered</th><th className="px-4 py-2 font-semibold">To start with</th><th className="px-4 py-2 font-semibold">What to do</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              <OfferRow name="Rewritten text" ticked action={<>Open <Ui>Compare</Ui> and untick any you don't want</>} />
+              <OfferRow name="Competitor spend panel" ticked action="Untick it if it doesn't help the pitch" />
+              <OfferRow name="Charts" action="Tick the ones worth showing" />
+              <OfferRow name="Budget moves" action="Tick only if you agree. It changes the media mix" />
+            </tbody>
+          </table>
+        </div>
+        <p>A version is saved first, so you can go back from <Ui>History</Ui>.</p>
+      </Topic>
+
+      <Topic id="upload" title="Upload research" intro="Open the library with the Library button in the Partner research box. If the library is empty, the button says Upload data.">
+        <Steps>
+          <p>Drop in the partner's files: PDF, Word, Excel, CSV or a picture of a chart. Files about the same study can go up together, {MAX_RESEARCH_FILES} at most.</p>
+          <p>Fill in <Ui>Prepared for</Ui> if it was made for one advertiser. Leave it empty for general research.</p>
+          <p>Click <Ui>Upload and read</Ui>. Reading takes a minute or two, then the figures are ready to review.</p>
+        </Steps>
+        <Tip><b>Use the partner's own export when you have it.</b> A spreadsheet can be checked number by number. A screenshot or someone's written summary can't, so its figures need more care.</Tip>
+      </Topic>
+
+      <Topic id="review" title="Review the figures" intro="This is the most important step. Approving a figure puts the partner's name on it in front of a client.">
+        <Example caption="Figures that need a closer look come first, with the reason.">
+          <ul className="space-y-2 text-xs">
+            <li className="rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-slate-800">53% of Detroit residents look for cost when choosing a provider.</p>
+              <p className="mt-1 flex items-start gap-1 text-amber-800"><AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden /><span><b>Look closely.</b> This number is not in the spreadsheet.</span></p>
+            </li>
+            <li className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
+              <p className="text-slate-800">41% of Detroit residents look for speed when choosing a provider.</p>
+              <span className="flex gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 font-bold text-emerald-700"><CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Approve</span>
+                <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 font-bold text-slate-600"><XCircle className="h-3.5 w-3.5" aria-hidden /> Reject</span>
+              </span>
+            </li>
+          </ul>
+        </Example>
+        <Steps>
+          <p>Start with <Ui>Look closely</Ui>. Click a figure to see it in the partner's file, then approve, correct or reject it.</p>
+          <p>Skim the rest. If they look right, click <Ui>Approve all clear figures</Ui>.</p>
+          <p>Click <Ui>Save review</Ui>. Nothing counts until you do.</p>
+        </Steps>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <Subhead>Check four things</Subhead>
+            <ul className="mt-1.5 space-y-1">
+              {["The number matches the file", "It says who was measured", "It says where", "It says when"].map((t) => <li key={t} className="flex items-center gap-2"><Check className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />{t}</li>)}
+            </ul>
+          </div>
+          <div>
+            <Subhead>Go faster with the keyboard</Subhead>
+            <p className="mt-1">With a figure open:</p>
+            <dl className="mt-1.5 grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5">
+              {[["A", "Approve and go to the next"], ["R", "Reject and go to the next"], ["E", "Edit"], ["↑ ↓", "Move between figures"]].map(([key, what]) => (
+                <React.Fragment key={key}><dt><kbd className="inline-block min-w-7 rounded-md border border-b-2 border-slate-300 bg-white px-1.5 py-0.5 text-center font-sans text-xs font-bold text-slate-700">{key}</kbd></dt><dd>{what}</dd></React.Fragment>
+              ))}
+            </dl>
+          </div>
+        </div>
+        <p>If you think a figure was missed, click <Ui>Read again</Ui>. New figures are added for review, and nothing you already decided changes.</p>
+      </Topic>
+
+      <Topic id="labels" title="Label it" intro="Labels decide which briefs research is suggested for. Until someone confirms them, it is never suggested for another advertiser.">
+        <div>
+          <Subhead>Who it's for</Subhead>
+          <ul className="mt-2 grid gap-2 sm:grid-cols-3">
+            {[
+              ["This advertiser only", "Too specific to help anyone else, such as a study of their own customers", "Never suggested to others"],
+              ["Same vertical", "Useful across an industry, such as fiber competitor spend", "Suggested in its verticals when the topic or market fits"],
+              ["Any advertiser", "About people or places in general, such as Census households", "Suggested to any brief it fits"],
+            ].map(([name, when, then]) => (
+              <li key={name} className="rounded-xl border border-slate-200 p-3">
+                <p className="font-bold text-slate-900">{name}</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">{when}</p>
+                <p className="mt-2 text-xs font-semibold text-indigo-700">{then}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p><b>Verticals</b> are the industries it helps. <b>Tags</b> are what it is about, such as “life stage” or “gambling”. Pick tags that already exist where you can, so research on the same subject is found together.</p>
+        <Tip>Many to label? Click <Ui>Suggest labels</Ui> in the library. The AI drafts them, you check each one and click <Ui>Confirm labels</Ui>.</Tip>
+      </Topic>
+
+      <Topic id="on-the-plan" title="What you get on the plan" intro="Partner research can show up in four places.">
+        <dl className="space-y-3">
+          <Place name="In the text">Partner figures are written into the plan, with the partner named.</Place>
+          <Place name="Data Partners">Logos, what each partner measured, and the list of figures in the plan. Click a place name under a figure to jump to where it is used.</Place>
+          <Place name="What the data shows">Up to {MAX_CHARTS} charts: {Object.values(CHART_KIND_LABELS).map((l) => l.toLowerCase()).join(", ")}. You can retitle, move, hide or remove a chart, but not change its numbers.</Place>
+          <Place name="Where competitors are spending">Spend by competitor and media type. It needs competitor spend figures, usually from MediaRadar.</Place>
+        </dl>
+        <Example caption="Hover over a bar, or use Show figures, to read the partner's figure in full.">
+          <PartnerChartsPanel charts={EXAMPLE_CHARTS} providers={providers} isShareView isHidden={false} onToggleHidden={() => {}} />
+        </Example>
+        <p><b>For a deck,</b> use the download button on the Data Partners, charts or competitor section. Each becomes a slide you can save as an image or PDF.</p>
+      </Topic>
+
+      <Topic id="index" title="Explain an index to a client" intro="An index compares a group with the average, which is always 100. It is the number most often misread.">
+        <IndexScale />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+            <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-800"><CheckCircle2 className="h-4 w-4" aria-hidden /> Say</p>
+            <p className="mt-1">“They are 1.9 times as likely as average to be planning a move.”</p>
+          </div>
+          <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4">
+            <p className="flex items-center gap-1.5 text-xs font-bold text-rose-800"><XCircle className="h-4 w-4" aria-hidden /> Don't say</p>
+            <p className="mt-1">“190% of them are planning a move,” or “most of them are.” An index doesn't tell you how many people.</p>
+          </div>
+        </div>
+      </Topic>
+
+      <Topic id="client" title="What clients see" intro="A share link carries only what the client should see. The rest stays with your team.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Audience icon={Eye} title="The client sees" tone="text-emerald-700" items={["Partner names and logos", "What was measured, where and when", "The figures the plan uses", "Charts and competitor spend you leave showing"]} />
+          <Audience icon={Lock} title="Only your team sees" tone="text-slate-600" items={["The partner's original files", "Figures the plan didn't use, and your pins", "Who the research was made for", "Labels, out-of-date warnings and reviewer notes"]} />
+        </div>
+        <p>Use <Ui>Hide from share view</Ui> on any section to keep it from the client. To hide one chart, use the eye icon on it.</p>
+        <Tip><b>Check the “What it measures” line before you share.</b> Clients read it, and you can edit it in the library. It should never name who the research was made for.</Tip>
+      </Topic>
+
+      <Topic id="current" title="Keep it current" intro="Older research can still be used. The badges are there so you can decide, and have an answer if a client asks.">
+        <ul className="space-y-2.5">
+          <li className="flex flex-wrap items-center gap-x-3 gap-y-1"><Badge className="border-orange-200 bg-orange-50 text-orange-700">May be out of date</Badge> Its data is older than we like for that partner. Look for a newer export.</li>
+          <li className="flex flex-wrap items-center gap-x-3 gap-y-1"><Badge className="border-slate-200 bg-slate-50 text-slate-600">Date unknown</Badge> Nobody has said when the data ends. Set <Ui>Data ends</Ui> in the library.</li>
+        </ul>
+        <div>
+          <Subhead>When each partner's data is marked as old</Subhead>
+          <FreshnessBars logo={logo} />
+        </div>
+        <p><b>See what is missing.</b> Click <Ui>Coverage</Ui> in the library to see what we have for each vertical. Red means we have made plans there recently without research of that kind, so it is a good place to ask a partner for more.</p>
+      </Topic>
+
+      <Topic id="questions" title="Common questions">
+        <div className="space-y-2">
+          <Question ask="Can I use research made for another client?">Yes, if it fits. That client is never named in your plan. Research marked “This advertiser only” is hidden from the list until you untick <Ui>Hide research made for one advertiser only</Ui>, so think twice before using it.</Question>
+          <Question ask="Why can't I tick some research?">None of its figures are approved yet. Click the “to review” link beside it, approve the right ones and save.</Question>
+          <Question ask="Why didn't the plan use a figure I approved?">Most likely there wasn't room, or others were closer to the brief. <Ui>Preview figures</Ui> shows which ones will not fit. Pin the one you want, then generate again or use <Ui>Update research</Ui>.</Question>
+          <Question ask="Why are there no charts?">A chart needs at least three figures that compare fairly: same source, same question, same time and same kind of people. When there aren't three, no chart is made. That is normal.</Question>
+          <Question ask="Can I correct a number on a chart?">Not on the plan. Correct the figure in the library, save it, then use <Ui>Update research</Ui> on the plan.</Question>
+          <Question ask="What happens to old plans if I reject a figure or remove research?">Nothing changes on plans already made. The figure just can't be used in new ones.</Question>
+          <Question ask="The text changed after I added research. Can I undo it?">Yes. Open <Ui>History</Ui> on the plan and restore the version from before.</Question>
+          <Question ask="Who can do all this?">Anyone signed in can upload, review, label and use research. Admins and editors also manage the list of verticals and the partner logos in Settings.</Question>
+        </div>
+      </Topic>
+    </>
+  );
+}
+
+function Stage({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="rounded-xl border border-slate-200 bg-white p-3"><p className="mb-1.5 text-[11px] font-semibold text-slate-500">{label}</p>{children}</div>;
+}
+
+function Arrow() {
+  return <span aria-hidden className="flex items-center justify-center text-slate-400"><ArrowRight className="hidden h-4 w-4 sm:block" /><ArrowDown className="h-4 w-4 sm:hidden" /></span>;
+}
+
+function Tick({ on, children }: { on?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-2 text-slate-700">
+      <span role="img" aria-label={on ? "Ticked" : "Not ticked"} className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border ${on ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-400 bg-white"}`}>{on && <Check className="h-3 w-3" strokeWidth={3} aria-hidden />}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+function OfferRow({ name, ticked, action }: { name: string; ticked?: boolean; action: React.ReactNode }) {
+  return (
+    <tr>
+      <th className="px-4 py-2.5 font-semibold text-slate-900">{name}</th>
+      <td className="px-4 py-2.5"><Tick on={ticked}>{ticked ? "Ticked" : "Not ticked"}</Tick></td>
+      <td className="px-4 py-2.5 text-slate-600">{action}</td>
+    </tr>
+  );
+}
+
+function Place({ name, children }: { name: string; children: React.ReactNode }) {
+  return <div className="grid gap-x-4 gap-y-0.5 sm:grid-cols-[12rem_1fr]"><dt className="font-bold text-slate-900">{name}</dt><dd>{children}</dd></div>;
+}
+
+function Badge({ className, children }: { className: string; children: React.ReactNode }) {
+  return <span className={`inline-block shrink-0 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${className}`}>{children}</span>;
+}
+
+function Audience({ icon: Icon, title, tone, items }: { icon: typeof Eye; title: string; tone: string; items: string[] }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 p-4">
+      <p className={`flex items-center gap-2 font-bold ${tone}`}><Icon className="h-4 w-4" aria-hidden /> {title}</p>
+      <ul className="mt-2 space-y-1.5">{items.map((t) => <li key={t} className="border-t border-slate-100 pt-1.5 first:border-0 first:pt-0">{t}</li>)}</ul>
+    </div>
+  );
+}
+
+/** Where 80, 100 and 190 sit on one scale from 0 to 200. */
+function IndexScale() {
+  const marks = [
+    { value: 80, means: "20% less likely", color: "bg-amber-600" },
+    { value: 100, means: "Average", color: "bg-slate-500" },
+    { value: 190, means: "1.9x as likely", color: "bg-indigo-500" },
+  ];
+  return (
+    <div role="img" aria-label={`An index scale. ${marks.map((m) => `${m.value}: ${m.means}`).join(". ")}.`} className="rounded-2xl border border-slate-200 px-5 pb-4 pt-5">
+      <div className="space-y-3">
+        {marks.map((m) => (
+          <div key={m.value} className="grid grid-cols-[3rem_1fr] items-center gap-3 sm:grid-cols-[3rem_1fr_8rem]">
+            <span className="text-right text-lg font-bold tabular-nums text-slate-900">{m.value}</span>
+            <span className="relative h-3">
+              <span className="absolute inset-y-[5px] inset-x-0 rounded-full bg-slate-100" />
+              {m.value !== 100 && <span className={`absolute inset-y-0 ${m.color} ${m.value < 100 ? "rounded-l" : "rounded-r"}`} style={{ left: `${Math.min(m.value, 100) / 2}%`, width: `${Math.abs(m.value - 100) / 2}%` }} />}
+              <span className="absolute -inset-y-2 left-1/2 w-0.5 -translate-x-1/2 bg-slate-500" />
+            </span>
+            <span className="col-start-2 text-xs font-semibold text-slate-600 sm:col-start-3">{m.means}</span>
+          </div>
+        ))}
+      </div>
+      <p className="mt-4 text-xs text-slate-500">The upright line is the average. Above 100 is more likely than average, below 100 is less likely.</p>
+    </div>
+  );
+}
+
+/** The age at which each partner's data is flagged, read from the rule itself. */
+function FreshnessBars({ logo }: { logo: (id: PartnerProviderId) => React.ReactNode }) {
+  const rows = GOOD_FOR.map((p) => ({ id: p.id, months: STALE_AFTER_MONTHS[p.id] })).sort((a, b) => a.months - b.months);
+  const longest = Math.max(...rows.map((r) => r.months));
+  return (
+    <ul className="mt-2 space-y-2">
+      {rows.map((r) => (
+        <li key={r.id} className="grid grid-cols-[8rem_1fr_auto] items-center gap-3 text-xs">
+          <span>{logo(r.id)}</span>
+          <span className="h-3"><span className="block h-full rounded-r bg-indigo-500" style={{ width: `${(r.months / longest) * 100}%` }} /></span>
+          <span className="w-20 text-right font-semibold tabular-nums text-slate-700">{r.months} months</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

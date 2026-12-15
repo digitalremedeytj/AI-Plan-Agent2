@@ -111,6 +111,7 @@ import { isPartnerTier, type PartnerProvider } from "./research/partnerData";
 import { PastPerformanceModal } from "./components/PastPerformanceModal";
 import { OverviewMetricsTab } from "./components/OverviewMetricsTab";
 import { SettingsDrawer, type SettingsTab } from "./components/SettingsDrawer";
+import { HelpDrawer } from "./components/help/HelpDrawer";
 import { SharePlanModal } from "./components/SharePlanModal";
 import { ClonePlanModal } from "./components/ClonePlanModal";
 import { VersionHistoryModal } from "./components/VersionHistoryModal";
@@ -784,6 +785,7 @@ export default function App() {
   const [ctvPublishers, setCtvPublishers] = useState<CtvPublisherSetting[]>(DEFAULT_CTV_PUBLISHERS);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isHeaderMenuOpen, setIsHeaderMenuOpen] = useState(false);
 
   // Load the shared settings and publisher list once signed in.
@@ -1959,6 +1961,9 @@ export default function App() {
   React.useEffect(() => {
     if (isSettingsOpen) track("settings_open", { is_admin: canEditSettings });
   }, [isSettingsOpen]);
+  React.useEffect(() => {
+    if (isHelpOpen) track("help_open");
+  }, [isHelpOpen]);
   // /#settings=prompts opens the prompt library, where a prompt drafted on the ScoutAI review page
   // is waiting (src/scoutReview/promptHandoff.ts). Admins only: anyone else has nothing to edit.
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab | null>(null);
@@ -5519,6 +5524,13 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => { setIsHeaderMenuOpen(false); setIsHelpOpen(true); }}
+                        className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                      >
+                        Help
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleLogout}
                         className="w-full rounded-lg px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-700"
                       >
@@ -5550,6 +5562,8 @@ export default function App() {
         canManagePeople={session?.canManagePeople === true}
         initialTab={settingsInitialTab}
       />
+
+      <HelpDrawer open={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-[1500px] w-full mx-auto p-4 md:p-6 flex flex-col lg:flex-row gap-6 items-start">

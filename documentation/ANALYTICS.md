@@ -62,6 +62,7 @@ Screens (`page_view`, page path): `/login`, `/brief`, `/saved`, `/plan`, `/scout
 | `share_link_create`, `share_link_copy`, `share_link_revoke` | `plan_id` | Share dialog |
 | `share_view` | `plan_id`, `advertiser_name` | A share link loads |
 | `settings_open` | `is_admin` | Settings drawer opened |
+| `help_open` | none | Help drawer opened |
 
 ## Server usage log
 
