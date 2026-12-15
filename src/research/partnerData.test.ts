@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildPartnerDossier,
+  condensePartnerDossier,
   guessProvider,
   normalizeExtraction,
   partnerForSource,
@@ -234,4 +235,54 @@ test("a reviewer's note in place of a period never reaches the client", async ()
   const { clientPeriod } = await import("./partnerData");
   assert.equal(clientPeriod("Not stated (workbook generated Sept 2026)"), "");
   assert.equal(clientPeriod("Q3 2026"), "Q3 2026");
+});
+
+const FIBER_BRIEF = { text: "Fiber internet for households switching providers", geography: "Albany, NY and Fargo, ND" };
+
+test("when figures do not all fit, the ones about the brief are used and the rest are reported", () => {
+  const filler = Array.from({ length: 60 }, (_, i) => fact({ statement: `${i}% of residents preferred career training format number ${i}.`, geography: "Albany DMA" }));
+  const wanted = fact({ statement: "53% of residents would switch internet provider over cost.", geography: "Albany DMA" });
+  const built = buildPartnerDossier([dataset({ facts: [...filler, wanted] })], { advertiserName: "Acme", brief: FIBER_BRIEF, maxChars: 3000 })!;
+  assert.match(built.dossier.text, /switch internet provider over cost/);
+  assert.ok(built.dossier.text.length <= 3000);
+  assert.equal(built.leftOut[0].approved, 61);
+  assert.equal(built.leftOut[0].used, built.evidence.factCount);
+  assert.equal(built.leftOut[0].statements.length, 61 - built.evidence.factCount);
+  assert.equal((built.evidence as any).leftOut, undefined);
+});
+
+test("equally relevant figures come from every market, the brief's markets first", () => {
+  const at = (geography: string) => Array.from({ length: 20 }, (_, i) => fact({ statement: `${i}% of ${geography} homes have item ${i}.`, population: "", geography }));
+  const built = buildPartnerDossier([dataset({ facts: [...at("Detroit DMA"), ...at("Albany DMA"), ...at("Fargo DMA")] })], { advertiserName: "Acme", brief: FIBER_BRIEF, maxChars: 2500 })!;
+  const count = (place: string) => built.dossier.text.split(`of ${place} DMA homes`).length - 1;
+  assert.ok(count("Albany") > 0 && Math.abs(count("Albany") - count("Fargo")) <= 1);
+  assert.equal(count("Detroit"), 0);
+});
+
+test("room a small dataset does not need goes to the larger one", () => {
+  const many = (provider: "census" | "gwi", count: number) => dataset({ provider, facts: Array.from({ length: count }, (_, i) => fact({ statement: `ZIP ${10000 + i} has ${i}% of households online.` })) });
+  const built = buildPartnerDossier([many("census", 200), many("gwi", 1)], { advertiserName: "Acme", maxChars: 6000 })!;
+  assert.ok(built.dossier.text.length > 5700 && built.dossier.text.length <= 6000);
+  assert.deepEqual(built.leftOut.map((d) => d.credit), ["U.S. Census Bureau"]);
+});
+
+test("everything fitting leaves nothing to report", () => {
+  assert.deepEqual(buildPartnerDossier([dataset()], { advertiserName: "Acme", brief: FIBER_BRIEF })!.leftOut, []);
+});
+
+test("a dossier shortened for channel scoring keeps figures from every dataset", () => {
+  const many = (provider: "census" | "mediaradar") => dataset({ provider, facts: Array.from({ length: 60 }, (_, i) => fact({ statement: `${provider} figure ${i} is ${i}% of households.` })) });
+  const { text } = buildPartnerDossier([many("census"), many("mediaradar")], { advertiserName: "Acme" })!.dossier;
+  const short = condensePartnerDossier(text, 4000);
+  assert.ok(short.length <= 4000);
+  assert.match(short, /census figure 0 /);
+  assert.match(short, /mediaradar figure 0 /);
+  assert.equal(condensePartnerDossier(text, 100000), text);
+});
+
+test("media habits are kept for a brief that never mentions them", () => {
+  const filler = Array.from({ length: 60 }, (_, i) => fact({ statement: `${i}% of residents preferred career training format number ${i}.` }));
+  const audio = fact({ statement: "37% of residents preferred Spotify for digital audio." });
+  const built = buildPartnerDossier([dataset({ facts: [...filler, audio] })], { advertiserName: "Acme", brief: FIBER_BRIEF, maxChars: 3000 })!;
+  assert.match(built.dossier.text, /Spotify/);
 });

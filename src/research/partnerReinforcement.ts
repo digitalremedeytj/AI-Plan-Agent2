@@ -21,6 +21,7 @@ import {
   type ResearchDatasetSummary,
   type ResearchFact,
 } from "./partnerData";
+import { rankFacts, TOPIC_STOP_WORDS, type PartnerBrief } from "./factRelevance";
 
 // ---- Figures ----
 
@@ -58,15 +59,18 @@ export interface FactRef {
   credit: string;
 }
 
-export function factRefs(datasets: ResearchDataset[], providers?: PartnerProvider[], filter: (f: ResearchFact) => boolean = () => true, max = 160): FactRef[] {
+export function factRefs(datasets: ResearchDataset[], providers?: PartnerProvider[], filter: (f: ResearchFact) => boolean = () => true, max = 160, brief?: PartnerBrief): FactRef[] {
+  const queues = datasets.filter((d) => !d.archived).map((dataset) => ({
+    dataset,
+    credit: creditFor(dataset, providers),
+    facts: rankFacts(dataset.facts.filter((f) => f.status === "approved" && filter(f)), dataset, brief),
+  }));
   const refs: FactRef[] = [];
-  for (const dataset of datasets) {
-    if (dataset.archived) continue;
-    const credit = creditFor(dataset, providers);
-    for (const fact of dataset.facts) {
-      if (fact.status !== "approved" || !filter(fact)) continue;
-      if (refs.length >= max) return refs;
-      refs.push({ ref: `F${refs.length + 1}`, fact, dataset, credit });
+  // A turn each, so past the cap every dataset loses its least relevant figures and none is
+  // missing because it was listed last.
+  for (let i = 0; refs.length < max && queues.some((q) => i < q.facts.length); i++) {
+    for (const { dataset, credit, facts } of queues) {
+      if (i < facts.length && refs.length < max) refs.push({ ref: `F${refs.length + 1}`, fact: facts[i], dataset, credit });
     }
   }
   return refs;
@@ -600,8 +604,7 @@ export function attachPartnerResearch(
 
 // ---- Library suggestions for a new brief ----
 
-const STOP = new Set("about after also among and audience based brand campaign data from have home into more most other over plan report research spend than that their there these this those through with your across market markets general total insights".split(" "));
-const words = (text: string) => new Set(String(text).toLowerCase().match(/[a-z][a-z0-9]{3,}/g)?.filter((w) => !STOP.has(w)) ?? []);
+const words = (text: string) => new Set(String(text).toLowerCase().match(/[a-z][a-z0-9]{3,}/g)?.filter((w) => !TOPIC_STOP_WORDS.has(w)) ?? []);
 
 export interface DatasetSuggestion {
   id: string;

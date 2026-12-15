@@ -1055,6 +1055,8 @@ export async function archiveResearchDataset(id: string): Promise<void> {
 export interface PartnerResearchPreview {
   revision: number;
   evidence: import("../research/partnerData").PartnerEvidence;
+  /** Approved figures that did not fit in the plan. */
+  leftOut?: import("../research/partnerData").PartnerLeftOut[];
   narrative: import("../research/partnerReinforcement").NarrativeChange[];
   proposals: Array<import("../research/partnerReinforcement").AllocationProposal & { changes: Array<{ kind: string; label: string; before: string; after: string; channelId?: string }> }>;
   competitive: import("../research/partnerReinforcement").CompetitiveLandscape | null;

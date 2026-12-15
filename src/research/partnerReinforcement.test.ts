@@ -205,3 +205,11 @@ test("a budget move or landscape sent back to be saved is checked again against 
   assert.deepEqual(verifyCompetitive(forged, d, "Gateway Fiber")?.competitors.map((c) => c.name), ["Xfinity", "Spectrum"]);
   assert.equal(verifyCompetitive({ ...forged, datasetId: "other" }, d, "Gateway Fiber"), null);
 });
+
+test("past the cap on budget evidence, no dataset is missing because it was listed last", () => {
+  const many = (label: string) => dataset(Array.from({ length: 10 }, (_, i) => fact(`${label} spent $${i + 1},000 on AVOD.`, `$${i + 1},000`)));
+  const refs = factRefs([many("Xfinity"), many("Spectrum")], undefined, undefined, 12);
+  assert.equal(refs.length, 12);
+  assert.equal(refs.filter((r) => r.fact.statement.startsWith("Spectrum")).length, 6);
+  assert.equal(new Set(refs.map((r) => r.ref)).size, 12);
+});

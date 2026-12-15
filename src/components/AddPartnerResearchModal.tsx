@@ -2,6 +2,7 @@ import React from "react";
 import { AlertTriangle, ArrowRight, BarChart3, ChevronDown, Database, FileText, Loader2, Scale, ShieldCheck, X } from "lucide-react";
 import * as api from "../api/client";
 import { formatSpend } from "../research/partnerReinforcement";
+import { describeLeftOut } from "../research/partnerData";
 import { PartnerLogo } from "./PartnerLogo";
 import { PartnerResearchPicker } from "./PartnerResearchPicker";
 import { ResearchLibraryModal } from "./ResearchLibraryModal";
@@ -173,7 +174,7 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
   keptProposals: Set<string>;
   onToggleProposal: (id: string) => void;
 }) {
-  const { evidence, narrative, competitive, proposals, errors } = preview;
+  const { evidence, narrative, competitive, proposals, errors, leftOut = [] } = preview;
   const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
   return (
     <>
@@ -181,6 +182,23 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
         {evidence.providers.map((p) => <PartnerLogo key={p.id} provider={p} size="md" />)}
         <span className="text-xs text-slate-600"><strong className="text-slate-900">{evidence.factCount}</strong> approved figures from {credits.join(", ")}</span>
       </div>
+
+      {leftOut.length > 0 && (
+        <details className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-900">
+          <summary className="cursor-pointer">
+            <strong>{leftOut.reduce((sum, d) => sum + d.approved - d.used, 0)} approved figures did not fit.</strong> The ones closest to the brief were used: {describeLeftOut(leftOut)}.
+          </summary>
+          <p className="mt-2 text-[11px] text-amber-800">To make room, go back and choose fewer datasets, or reject figures this plan does not need in the library.</p>
+          {leftOut.map((d) => (
+            <div key={d.datasetId} className="mt-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">Left out from {d.credit}</div>
+              <ul className="mt-1 max-h-40 overflow-y-auto space-y-0.5 text-[11px] leading-snug text-slate-600">
+                {d.statements.map((s, i) => <li key={i}>{s}</li>)}
+              </ul>
+            </div>
+          ))}
+        </details>
+      )}
 
       <Section icon={<FileText className="w-3.5 h-3.5" />} title="Rewritten to cite the partners" note={errors.narrative ? `The narrative could not be rewritten (${errors.narrative}). The rest can still be added.` : narrative.length === 0 ? "The writer found nothing to change in the text." : undefined}>
         <ul className="space-y-1.5">

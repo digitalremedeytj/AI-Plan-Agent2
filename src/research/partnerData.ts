@@ -16,6 +16,7 @@
 // client view), and tested in partnerData.test.ts.
 
 import type { CompetitiveLandscape, PartnerAllocationChange } from "./partnerReinforcement";
+import { fitLines, rankFacts, shareBudget, type PartnerBrief } from "./factRelevance";
 
 export type PartnerProviderId = "gwi" | "resonate" | "mediaradar" | "statista" | "census" | "other";
 
@@ -440,15 +441,31 @@ function factLine(fact: ResearchFact, credit: string, scrub: (s: string) => stri
   return `- ${scrub(fact.statement)} (${qualifiers.join("; ")})`;
 }
 
+/** Approved figures that did not fit, for the planner. Never stored on the plan: clients can read that. */
+export interface PartnerLeftOut {
+  datasetId: string;
+  credit: string;
+  used: number;
+  approved: number;
+  /** The figures left out, most relevant first. */
+  statements: string[];
+}
+
+const DOSSIER_INTRO = "LICENSED PARTNER RESEARCH. Every line below is a figure a person checked against the partner's own data. It is the strongest evidence this plan has: prefer it to web research, and where the two disagree, use the partner figure.";
+const SECTION_BREAK = "\n\n";
+// A national export can list 30 markets; the figures' own lines say where each was measured.
+const HEADER_MARKETS = 10;
+
 /**
  * The approved facts of the chosen datasets as one research dossier, plus what the client view
- * shows about them. Null when nothing chosen has an approved fact. Datasets share the character
- * budget evenly, so one large export cannot crowd out the rest.
+ * shows about them and what was left out. Null when nothing chosen has an approved fact. Datasets
+ * share the character budget, so one large export cannot crowd out the rest, and each fills its
+ * share with the figures most relevant to the brief.
  */
 export function buildPartnerDossier(
   datasets: ResearchDataset[],
-  options: { advertiserName: string; providers?: PartnerProvider[]; now?: string; maxChars?: number },
-): { dossier: { label: string; text: string }; evidence: PartnerEvidence } | null {
+  options: { advertiserName: string; brief?: PartnerBrief; providers?: PartnerProvider[]; now?: string; maxChars?: number },
+): { dossier: { label: string; text: string }; evidence: PartnerEvidence; leftOut: PartnerLeftOut[] } | null {
   const providers = options.providers ?? PARTNER_PROVIDERS;
   const usable = datasets
     .filter((d) => !d.archived)
@@ -456,20 +473,27 @@ export function buildPartnerDossier(
     .filter((d) => d.facts.length > 0);
   if (usable.length === 0) return null;
 
-  const budget = Math.floor((options.maxChars ?? DOSSIER_CHARS) / usable.length);
-  const sections: string[] = [];
-  const used: PartnerEvidence["datasets"] = [];
-  for (const { dataset, facts } of usable) {
+  const drafts = usable.map(({ dataset, facts }) => {
     const scrub = (s: string) => scrubForAdvertiser(s, dataset.advertiserName, options.advertiserName);
     const credit = creditFor(dataset, providers);
-    const header = `=== ${credit}: ${scrub(dataset.description) || providerById(dataset.provider, providers).description}${dataset.markets.length ? ` | markets: ${dataset.markets.join(", ")}` : ""}${clientPeriod(dataset.period) ? ` | period: ${clientPeriod(dataset.period)}` : ""} ===`;
-    let section = header;
-    let count = 0;
-    for (const fact of facts) {
-      const line = factLine(fact, credit, scrub);
-      if (section.length + line.length + 1 > budget) break;
-      section += `\n${line}`;
-      count++;
+    const ranked = rankFacts(facts, dataset, options.brief);
+    const markets = dataset.markets.length > HEADER_MARKETS ? `${dataset.markets.slice(0, HEADER_MARKETS).join(", ")} +${dataset.markets.length - HEADER_MARKETS} more` : dataset.markets.join(", ");
+    const header = `=== ${credit}: ${scrub(dataset.description) || providerById(dataset.provider, providers).description}${markets ? ` | markets: ${markets}` : ""}${clientPeriod(dataset.period) ? ` | period: ${clientPeriod(dataset.period)}` : ""} ===`;
+    const lines = ranked.map((fact) => factLine(fact, credit, scrub));
+    return { dataset, scrub, credit, ranked, header, lines };
+  });
+  const needs = drafts.map((d) => d.lines.reduce((sum, line) => sum + line.length + 1, d.header.length + SECTION_BREAK.length));
+  const shares = shareBudget(needs, (options.maxChars ?? DOSSIER_CHARS) - DOSSIER_INTRO.length);
+
+  const sections: string[] = [];
+  const used: PartnerEvidence["datasets"] = [];
+  const leftOut: PartnerLeftOut[] = [];
+  for (const [i, { dataset, scrub, credit, ranked, header, lines }] of drafts.entries()) {
+    const { text: section, kept } = fitLines(header, lines, shares[i] - SECTION_BREAK.length);
+    const count = kept.length;
+    if (count < ranked.length) {
+      const keptSet = new Set(kept);
+      leftOut.push({ datasetId: dataset.id, credit, used: count, approved: ranked.length, statements: ranked.filter((_, j) => !keptSet.has(j)).map((f) => scrub(f.statement)) });
     }
     if (count === 0) continue;
     sections.push(section);
@@ -486,7 +510,7 @@ export function buildPartnerDossier(
   if (used.length === 0) return null;
 
   const providerIds = [...new Set(used.map((d) => d.provider))];
-  const text = `LICENSED PARTNER RESEARCH. Every line below is a figure a person checked against the partner's own data. It is the strongest evidence this plan has: prefer it to web research, and where the two disagree, use the partner figure.\n\n${sections.join("\n\n")}`;
+  const text = [DOSSIER_INTRO, ...sections].join(SECTION_BREAK);
   return {
     dossier: { label: PARTNER_DOSSIER_LABEL, text },
     evidence: {
@@ -498,7 +522,31 @@ export function buildPartnerDossier(
       datasets: used,
       factCount: used.reduce((sum, d) => sum + d.factCount, 0),
     },
+    leftOut,
   };
+}
+
+/**
+ * A built dossier cut to a shorter length for a step that reads less of it (channel scoring). Cut
+ * off at a character count, it lost whole datasets; here every dataset keeps its first, most
+ * relevant figures. Works on the text because that is all a saved plan keeps.
+ */
+export function condensePartnerDossier(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const [intro, ...sections] = text.split(/\n\n(?==== )/);
+  if (sections.length === 0) return text.slice(0, maxChars);
+  const shares = shareBudget(sections.map((s) => s.length + SECTION_BREAK.length), maxChars - intro.length);
+  const kept = sections.flatMap((section, i) => {
+    const [header, ...lines] = section.split("\n");
+    const fitted = fitLines(header, lines, shares[i] - SECTION_BREAK.length);
+    return fitted.kept.length > 0 ? [fitted.text] : [];
+  });
+  return [intro, ...kept].join(SECTION_BREAK);
+}
+
+/** "37 of 119 approved Resonate figures", for the planner's notice. */
+export function describeLeftOut(leftOut: PartnerLeftOut[]): string {
+  return leftOut.map((d) => `${d.used} of ${d.approved} approved ${d.credit} figures`).join(", ");
 }
 
 /**

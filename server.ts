@@ -119,6 +119,8 @@ import { buildGenerationHistory, type GenerationHistory } from "./src/research/p
 import {
   applyDatasetEdit,
   buildPartnerDossier,
+  condensePartnerDossier,
+  describeLeftOut,
   extractionInstructions,
   fileRoleOf,
   guessProvider,
@@ -155,6 +157,7 @@ import {
   type CompetitiveLandscape,
   type PartnerAllocationChange,
 } from "./src/research/partnerReinforcement";
+import type { PartnerBrief } from "./src/research/factRelevance";
 import { createResearchFileStore, type ResearchFileStore } from "./src/storage/researchFileStore";
 import { SCOUT_SYSTEM_INSTRUCTION, buildPlanContext, buildScoutInput, normalizeScoutResponse, sanitizeTurns, scoutResponseSchema } from "./src/assistant/scoutChat";
 import { throttledProgress } from "./src/server/thoughtProgress";
@@ -1385,7 +1388,7 @@ ${JSON.stringify({
   sources: audienceProfile?.sources?.slice?.(0, 15),
 }, null, 2)}
 
-${research.length > 0 ? `RESEARCH DOSSIERS (the evidence your rationale may cite):\n${researchForPrompt(research, researchChars)}\n\n` : ""}${history ? `${history}\n\n` : ""}ALLOWED PRODUCT CANDIDATES:
+${research.length > 0 ? `RESEARCH DOSSIERS (the evidence your rationale may cite):\n${researchForPrompt(research.map((d) => (d.label === PARTNER_DOSSIER_LABEL ? { ...d, text: condensePartnerDossier(d.text, researchChars) } : d)), researchChars)}\n\n` : ""}${history ? `${history}\n\n` : ""}ALLOWED PRODUCT CANDIDATES:
 ${JSON.stringify(candidates, null, 2)}
 
 Return one signal object per allowed candidate and no other products.`;
@@ -4170,6 +4173,23 @@ async function loadPartnerDatasets(storage: StorageAdapter, rawIds: unknown): Pr
   return datasets.filter((d): d is ResearchDataset => Boolean(d && !d.archived));
 }
 
+/**
+ * What a saved plan is about, for choosing partner figures. Preview and apply must both use this:
+ * a different brief would put different figures on the plan than the ones the planner reviewed.
+ */
+function partnerBriefFromPlan(plan: any): PartnerBrief {
+  const payload = (plan?.payload || {}) as any;
+  return partnerBrief({ ...payload, advertiser: plan?.advertiserName, geography: geographyForPrompt(payload.geography, payload.geographyConfig), briefOfRecord: payload.profile?.briefOfRecord });
+}
+
+function partnerBrief(from: { advertiser?: string; campaignFocus?: string; audienceDescription?: string; additionalContext?: string; targetPersonas?: string[]; geography?: string; briefOfRecord?: BriefOfRecord | null }): PartnerBrief {
+  const record = from.briefOfRecord;
+  return {
+    text: [from.advertiser, from.campaignFocus, from.audienceDescription, from.additionalContext, ...(Array.isArray(from.targetPersonas) ? from.targetPersonas : []), record?.whatTheySell, ...(record?.productCategories ?? []), record?.primaryAudience].filter(Boolean).join(" "),
+    geography: from.geography || "",
+  };
+}
+
 /** The competitive landscape for a plan, or null when no dataset has the spend figures for one. */
 async function buildCompetitiveLandscape(datasets: ResearchDataset[], planAdvertiser: string, providers: PartnerProvider[]): Promise<CompetitiveLandscape | null> {
   const source = competitiveSource(datasets);
@@ -4216,7 +4236,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     }
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers });
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan) });
     if (!partner) {
       res.status(422).json({ error: "None of the chosen research has approved figures yet. Approve its figures in the research library first.", code: "NO_APPROVED_FACTS" });
       return;
@@ -4253,7 +4273,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     const { channels, addable } = allocationChannelsOf(profile);
     const allocationTask = (async () => {
       if (channels.length < 2) return [];
-      const refs = factRefs(datasets, providers);
+      const refs = factRefs(datasets, providers, undefined, undefined, partnerBriefFromPlan(plan));
       const { data } = await generateStructuredJsonWithFallback(
         getAiClient(),
         { systemInstruction: ALLOCATION_SYSTEM_INSTRUCTION, input: allocationInput({ campaign: inputs.campaignLine, channels, addable, refs, planAdvertiser: advertiser }), schema: allocationSchema },
@@ -4279,6 +4299,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       success: true,
       revision: plan.revision,
       evidence: partner.evidence,
+      leftOut: partner.leftOut,
       narrative: narrative.status === "fulfilled" ? narrative.value : [],
       proposals: proposals.status === "fulfilled" ? proposals.value : [],
       competitive: competitive.status === "fulfilled" ? competitive.value : null,
@@ -4312,7 +4333,7 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
     // Rebuilt from the facts as they stand now, not taken from the browser.
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers });
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan) });
     if (!partner) {
       res.status(422).json({ error: "None of the chosen research has approved figures any more.", code: "NO_APPROVED_FACTS" });
       return;
@@ -6643,7 +6664,11 @@ INSTRUCTIONS:
           currentPartnerProviders(),
         ]);
         const found = datasets.filter((d): d is ResearchDataset => Boolean(d && !d.archived));
-        partner = buildPartnerDossier(found, { advertiserName: cleanAdvertiserName, providers });
+        partner = buildPartnerDossier(found, {
+          advertiserName: cleanAdvertiserName,
+          providers,
+          brief: partnerBrief({ advertiser: cleanAdvertiserName, campaignFocus, audienceDescription: cleanAudienceDesc, additionalContext: cleanAdditionalContext, targetPersonas: cleanTargetPersonas, geography: promptGeography, briefOfRecord }),
+        });
         if (partner) {
           sendEvent("status", { message: `Reading ${partner.evidence.factCount} verified figures from partner research: ${[...new Set(partner.evidence.datasets.map((d) => d.providerLabel))].join(", ")}.` });
           const usedIds = new Set(partner.evidence.datasets.map((d) => d.id));
@@ -6652,6 +6677,8 @@ INSTRUCTIONS:
             return null;
           });
         }
+        // Credited by partner, not by the upload's title, which may name another client.
+        if (partner?.leftOut.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `More partner figures were approved than a plan can hold, so the ones closest to the brief were used: ${describeLeftOut(partner.leftOut)}. To see which were left out, open Update Partner Research and prepare the changes; to make room, choose fewer datasets or reject figures this plan does not need.` });
         if (found.length < researchDatasetIds.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${researchDatasetIds.length - found.length} chosen partner research upload(s) could not be found and were left out.` });
         const unapproved = found.filter((d) => !d.facts.some((f) => f.status === "approved"));
         if (unapproved.length > 0) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `No approved figures yet in ${unapproved.map((d) => `"${d.title}"`).join(", ")}, so ${unapproved.length === 1 ? "it was" : "they were"} not used. Approve its figures in the research library and regenerate.` });
