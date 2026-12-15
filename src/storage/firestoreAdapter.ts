@@ -35,10 +35,12 @@ import {
   buildResearchDatasetRecord,
   ResearchDatasetNotFoundError,
   type PartnerProvidersRecord,
+  type ResearchVerticalsRecord,
   type ResearchDataset,
   type ResearchDatasetInput,
   type ResearchDatasetSummary,
 } from "./types";
+import type { Vertical } from "../research/datasetLabels";
 import { toDatasetSummary, type PartnerProviderOverride } from "../research/partnerData";
 import { EMPTY_PEOPLE, type PeopleDirectory, type PeopleRecord } from "../people/people";
 
@@ -58,6 +60,7 @@ import { EMPTY_PEOPLE, type PeopleDirectory, type PeopleRecord } from "../people
  *   people/current              the people directory: emails, display names, old names
  *   research_datasets/{id}      partner research: summaryJson + bodyJson (files and facts)
  *   partner_providers/current   the admin's data-partner logos and descriptions
+ *   partner_providers/verticals the verticals research and briefs are labelled with
  *
  * Concurrency is compare-and-swap: every write carries a currentDocument precondition
  * on the updateTime we read, so two people saving the same plan cannot silently clobber
@@ -79,6 +82,7 @@ const DASHBOARD_CONFIG = "dashboard_config";
 const PEOPLE = "people";
 const RESEARCH = "research_datasets";
 const PARTNER_PROVIDERS = "partner_providers";
+const VERTICALS_DOC = "verticals";
 
 const PLAN_VERSIONS = "versions";
 const PLAN_VERSION_SUMMARY_FIELDS = ["id", "planId", "reason", "createdAt", "createdBy", "planRevision", "savedAt", "savedBy", "title"];
@@ -102,6 +106,7 @@ const SUMMARY_FIELDS = [
   "settingsRevision",
   "audienceDescription",
   "geography",
+  "verticals",
   "campaignFocus",
   "url",
   "shareToken",
@@ -714,6 +719,37 @@ export class FirestoreAdapter implements StorageAdapter {
       );
     } catch (err) {
       if (this.isPreconditionFailure(err)) throw new RevisionConflictError(currentRevision + 1, "The data partners were changed by someone else.");
+      throw err;
+    }
+    return record;
+  }
+
+  async getResearchVerticals(): Promise<ResearchVerticalsRecord | null> {
+    const doc = await this.getDocument(PARTNER_PROVIDERS, VERTICALS_DOC);
+    if (!doc) return null;
+    const fields = decodeFields(doc.fields || {}) as Record<string, any>;
+    try {
+      return { revision: Number(fields.revision) || 1, verticals: JSON.parse(fields.verticalsJson), updatedAt: fields.updatedAt, updatedBy: fields.updatedBy };
+    } catch (err) {
+      console.error("[STORAGE:firestore] Could not parse the research verticals:", err);
+      return null;
+    }
+  }
+
+  async saveResearchVerticals(verticals: Vertical[], actor: string, expectedRevision: number): Promise<ResearchVerticalsRecord> {
+    const currentDoc = await this.getDocument(PARTNER_PROVIDERS, VERTICALS_DOC);
+    const currentRevision = currentDoc ? Number((decodeFields(currentDoc.fields || {}) as any).revision) || 0 : 0;
+    if (currentRevision !== expectedRevision) throw new RevisionConflictError(currentRevision, "The verticals were changed by someone else.");
+    const record: ResearchVerticalsRecord = { revision: currentRevision + 1, verticals, updatedAt: new Date().toISOString(), updatedBy: actor };
+    try {
+      await this.putDocument(
+        PARTNER_PROVIDERS,
+        VERTICALS_DOC,
+        { revision: record.revision, updatedAt: record.updatedAt, updatedBy: record.updatedBy, verticalsJson: JSON.stringify(verticals) },
+        currentDoc ? { expectedUpdateTime: currentDoc.updateTime } : { requireAbsent: true },
+      );
+    } catch (err) {
+      if (this.isPreconditionFailure(err)) throw new RevisionConflictError(currentRevision + 1, "The verticals were changed by someone else.");
       throw err;
     }
     return record;

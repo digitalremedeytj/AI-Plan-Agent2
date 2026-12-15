@@ -90,11 +90,19 @@ import { PerformanceLearningsSection } from "./components/PerformanceLearningsSe
 import { disableGoogleAutoSelect, GoogleSignInButton } from "./components/GoogleSignInButton";
 import { switchViewAs } from "./components/ViewAsBanner";
 import { PastCampaignPicker } from "./components/PastCampaignPicker";
+import { TagPicker, VerticalPicker } from "./components/DatasetLabelFields";
+import { useBriefLabels } from "./components/useBriefLabels";
+import { MAX_BRIEF_VERTICALS } from "./research/datasetLabels";
 import { PartnerResearchPicker } from "./components/PartnerResearchPicker";
 import { ResearchLibraryModal } from "./components/ResearchLibraryModal";
 import { DataPartnersPanel, DATA_PARTNERS_SECTION } from "./components/DataPartnersPanel";
 import { CompetitiveLandscapePanel, COMPETITIVE_SECTION } from "./components/CompetitiveLandscapePanel";
 import { AddPartnerResearchModal } from "./components/AddPartnerResearchModal";
+import { PartnerChartsPanel } from "./components/PartnerChartsPanel";
+import { figureUse } from "./research/citedFigures";
+import type { PartnerChart } from "./research/partnerCharts";
+import { PARTNER_CHARTS_SECTION } from "./research/partnerSections";
+import { normalizePins } from "./research/partnerData";
 import { DataPartnersExportModal } from "./components/DataPartnersExportModal";
 import type { PartnerSlideKind } from "./research/partnerSlides";
 import { PartnerLogo } from "./components/PartnerLogo";
@@ -721,6 +729,8 @@ export default function App() {
   // Partner research for the next run. null: the advertiser's own approved research.
   const [researchSelection, setResearchSelection] = useState<string[] | null>(null);
   const [researchDefaults, setResearchDefaults] = useState<string[]>([]);
+  /** Partner figures the planner wants in the plan, by fact id. Saved on the plan (partnerEvidence.pinned). */
+  const [pinnedFigures, setPinnedFigures] = useState<string[]>([]);
   // undefined: closed; null: open on the list; a string: open on that upload.
   const [researchLibraryTarget, setResearchLibraryTarget] = useState<string | null | undefined>(undefined);
   const [researchLibraryVersion, setResearchLibraryVersion] = useState(0);
@@ -2053,6 +2063,9 @@ export default function App() {
     briefMediaTypes: activeBriefMediaTypes,
     briefMediaTypesOnly: briefMediaTypesOnly && activeBriefMediaTypes.length > 0,
     additionalContext,
+    verticals: briefLabels.verticals,
+    verticalsSource: briefLabels.source ?? undefined,
+    briefTags: briefLabels.tags,
     targetPersonas: targetPersonas.filter(p => p.trim().length > 0),
     budget,
     campaignLength,
@@ -2227,6 +2240,11 @@ export default function App() {
   }, [profileData?.channelStrategy?.mediaPlan, briefPlan, profileData?.briefOfRecord, kpis, slideGeography]);
   const isSourcesHidden = hiddenSections.has("sources");
   const isDataPartnersHidden = hiddenSections.has(DATA_PARTNERS_SECTION);
+  const isPartnerChartsHidden = hiddenSections.has(PARTNER_CHARTS_SECTION);
+  const partnerCharts = profileData?.partnerEvidence?.charts ?? [];
+  const handleChangePartnerCharts = (charts: PartnerChart[]) => {
+    setProfileData((prev) => (prev?.partnerEvidence ? { ...prev, partnerEvidence: { ...prev.partnerEvidence, charts } } : prev));
+  };
   const isCompetitiveHidden = hiddenSections.has(COMPETITIVE_SECTION);
   const competitive = profileData?.partnerEvidence?.competitive ?? null;
   // The partners with the logos an admin has now (a share link gets them from the share response).
@@ -2237,12 +2255,21 @@ export default function App() {
     }),
     [profileData?.partnerEvidence?.providers, partnerProviders],
   );
+  const briefLabels = useBriefLabels({ enabled: Boolean(session) && !isShareView, advertiserName, url, text: [audienceDescription, additionalContext].filter(Boolean).join(" "), refreshKey: researchLibraryVersion });
   // What the brief says, so the research picker can suggest other advertisers' research that fits.
   const researchBrief = React.useMemo(
-    () => ({ text: [campaignFocus, audienceDescription, additionalContext, url].filter(Boolean).join(" "), geography }),
-    [campaignFocus, audienceDescription, additionalContext, url, geography],
+    () => ({
+      // Not the campaign focus ("Full-funnel digital media plan"): it describes the plan, not the advertiser.
+      text: [advertiserName, audienceDescription, additionalContext, url, ...targetPersonas].filter(Boolean).join(" "),
+      geography,
+      verticals: briefLabels.verticals,
+      tags: briefLabels.tags,
+    }),
+    [advertiserName, audienceDescription, additionalContext, url, targetPersonas, geography, briefLabels.verticals, briefLabels.tags],
   );
   const partnerEvidence = profileData?.partnerEvidence ?? null;
+  // Worked out from the plan on screen, so editing a figure out of the text lowers the count at once.
+  const partnerFigureUse = React.useMemo(() => figureUse(profileData), [profileData]);
   const partnerContextValue = React.useMemo(() => ({ evidence: partnerEvidence, liveProviders: partnerProviders }), [partnerEvidence, partnerProviders]);
   React.useEffect(() => {
     if (isShareView || !session || !partnerEvidence || partnerProviders) return;
@@ -2734,9 +2761,11 @@ export default function App() {
     // the advertiser's approved research, so research uploaded since is picked up.
     const partnerDatasets = body?.profile?.partnerEvidence?.datasets;
     setResearchSelection(Array.isArray(partnerDatasets) && partnerDatasets.length > 0 ? partnerDatasets.map((d: { id: string }) => d.id) : null);
+    setPinnedFigures(normalizePins(body?.profile?.partnerEvidence?.pinned));
     setKpis(body.kpis && body.kpis.length > 0 ? body.kpis : [""]);
     setAudienceDescription(body.audienceDescription || "");
     setUrl(body.url || "");
+    briefLabels.restore(body, saved.advertiserName || "");
     restoreGeographyFromPayload(body);
     setCampaignFocus(body.campaignFocus || "Full-funnel digital media plan");
     const restoredMediaTypes = Array.isArray(body.briefMediaTypes) ? body.briefMediaTypes.filter((id: unknown) => typeof id === "string") : [];
@@ -3586,6 +3615,7 @@ export default function App() {
         quickMode,
         pastCampaignIds: pastCampaignSelection ?? pastCampaignOptions,
         researchDatasetIds: researchSelection ?? researchDefaults,
+        pinnedFigureIds: pinnedFigures,
         replacePlan,
         // What the server needs, beyond the brief above, to save the finished run as a draft.
         draft: {
@@ -3594,6 +3624,9 @@ export default function App() {
             : (saveTitle.trim() || undefined),
           settingsRevision,
           geographyConfig: { type: geographyType, targets: geoTargets, rawInput: geoRawInput },
+          verticals: briefLabels.verticals,
+          verticalsSource: briefLabels.source ?? undefined,
+          briefTags: briefLabels.tags,
           budget,
           campaignLength,
         },
@@ -3718,20 +3751,24 @@ export default function App() {
   // The manual audit saved the plan with the approved fixes and a new audit; show that version.
   // Headshots generated in this session are kept: a server-saved draft does not carry them.
   /** The plan as saved with partner research: shown as-is, and History holds the version before it. */
-  const handlePartnerResearchApplied = (result: { plan: api.StoredPlan; stale: string[]; budgetChanges: number }) => {
+  const handlePartnerResearchApplied = (result: { plan: api.StoredPlan; stale: string[]; budgetChanges: number; missedPins?: string[] }) => {
     const profile = result.plan.payload.profile as AudienceProfile | undefined;
     if (profile) {
       markPlanPersisted(result.plan);
       profileDataRef.current = profile;
       lastAutoSavedProfileRef.current = profile;
       setProfileData(profile);
+      setResearchSelection((profile.partnerEvidence?.datasets || []).map((d) => d.id));
+      setPinnedFigures(normalizePins(profile.partnerEvidence?.pinned));
     }
     refreshPlans().catch(() => undefined);
     setResearchLibraryVersion((v) => v + 1);
     setIsPartnerResearchOpen(false);
-    setActionError(result.stale.length > 0
+    const missed = result.missedPins || [];
+    const notes = [result.stale.length > 0
       ? `Partner research added. ${result.stale.length} rewritten section${result.stale.length === 1 ? " was" : "s were"} skipped because ${result.stale.length === 1 ? "it was" : "they were"} edited while the changes were prepared.`
-      : null);
+      : "", missed.length > 0 ? `Pinned but not used: ${missed.join(" ")}` : ""].filter(Boolean);
+    setActionError(notes.length > 0 ? notes.join(" ") : null);
   };
 
   const handleAuditApplied = (result: { plan: api.StoredPlan; applied: number; stale: number; verifyError: string | null }) => {
@@ -4088,8 +4125,10 @@ export default function App() {
   // The brief's own fields, back to a blank brief's defaults. Attached files are cleared by the caller.
   const resetBriefFields = () => {
     setAdvertiserName("");
+    briefLabels.reset();
     setPastCampaignSelection(null);
     setResearchSelection(null);
+    setPinnedFigures([]);
     setBudget("$100,000");
     setCampaignLength("30");
     setKpis([""]);
@@ -5987,10 +6026,28 @@ export default function App() {
                       // A different advertiser has a different library: back to all of theirs.
                       setPastCampaignSelection(null);
                       setResearchSelection(null);
+                      setPinnedFigures([]);
+                      briefLabels.advertiserChanged();
                     }}
                     placeholder="e.g. Acura, Nike, Digital Remedy (Optional)"
                     className="w-full text-sm px-3 py-2 border border-slate-200 rounded-xl focus:outline-hidden focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all placeholder:text-slate-400"
                   />
+                  <div className="mt-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 mb-1">
+                      Vertical
+                      {briefLabels.loading
+                        ? <Loader2 className="w-3 h-3 animate-spin text-slate-400" />
+                        : briefLabels.source === "suggested" ? <span className="font-normal text-indigo-600">Suggested. Change it if it's wrong</span>
+                        : briefLabels.source === "advertiser" ? <span className="font-normal text-slate-400">From this advertiser's last plan</span> : null}
+                    </div>
+                    <VerticalPicker value={briefLabels.verticals} onChange={(verticals) => briefLabels.edit({ verticals })} verticals={briefLabels.options} max={MAX_BRIEF_VERTICALS} compact />
+                    {briefLabels.tags.length > 0 && (
+                      <div className="mt-1.5">
+                        <div className="text-[10px] text-slate-400 mb-1">Research topics to look for</div>
+                        <TagPicker value={briefLabels.tags} onChange={(tags) => briefLabels.edit({ tags })} known={[]} max={5} />
+                      </div>
+                    )}
+                  </div>
                   <PastCampaignPicker
                     advertiserName={advertiserName}
                     selection={pastCampaignSelection}
@@ -6013,6 +6070,8 @@ export default function App() {
                     onManage={(datasetId) => setResearchLibraryTarget(datasetId ?? null)}
                     refreshKey={researchLibraryVersion}
                     brief={researchBrief}
+                    pinned={pinnedFigures}
+                    onPinnedChange={setPinnedFigures}
                   />
                   <ResearchLibraryModal
                     isOpen={researchLibraryTarget !== undefined}
@@ -7487,7 +7546,7 @@ export default function App() {
 
                 {/* Introduction Summary */}
                 {(!isShareView || !isIntroHidden) && (
-                  <div
+                  <div data-plan-section="intro"
                     className={`group relative rounded-2xl border p-5 md:p-6 transition-all ${
                       isIntroHidden
                         ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
@@ -7523,7 +7582,7 @@ export default function App() {
 
                 {/* Key Personas (Grid of cards) */}
                 {(!isShareView || !isPersonasHidden) && (
-                  <div
+                  <div data-plan-section="personas"
                     className={`group relative space-y-4 transition-all ${
                       isPersonasHidden
                         ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70 p-4 rounded-2xl border"
@@ -7931,7 +7990,7 @@ export default function App() {
 
                 {/* 3. Key Insights & Recommendations (Combined & Collapsible) */}
                 {(!isShareView || !isInsightsHidden) && (
-                  <div
+                  <div data-plan-section="insights"
                     className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                       isInsightsHidden
                         ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
@@ -8098,7 +8157,7 @@ export default function App() {
                 {/* Dynamic Domain Affinity & CTV Publishers Bento Rows */}
                 {/* Case 1: CTV-First - SHOW CTV Publishers and REPLACE Domains */}
                 {campaignFocus === "CTV-first digital media plan" && (!isShareView || !isDomainAffinityHidden) && (
-                  <div className={`grid grid-cols-1 lg:grid-cols-5 gap-6 transition-all ${
+                  <div data-plan-section="domainAffinity" className={`grid grid-cols-1 lg:grid-cols-5 gap-6 transition-all ${
                     isDomainAffinityHidden ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70 p-4 rounded-2xl border" : ""
                   }`}>
                     {/* CTV Publishers to Target (60% width) */}
@@ -8187,7 +8246,7 @@ export default function App() {
                     {(!isShareView || !isDomainAffinityHidden) && (() => {
                       const domainSummary = getDomainAffinitySummary(profileData.browserAndReach);
                       return (
-                        <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+                        <div data-plan-section="domainAffinity" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                           isDomainAffinityHidden
                             ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
                             : "border-slate-100 bg-white hover:border-slate-200"
@@ -8362,7 +8421,7 @@ export default function App() {
                   (() => {
                     const domainSummary = getDomainAffinitySummary(profileData.browserAndReach);
                     return (
-                      <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+                      <div data-plan-section="domainAffinity" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                         isDomainAffinityHidden
                           ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
                           : "border-slate-100 bg-white hover:border-slate-200"
@@ -8463,7 +8522,7 @@ export default function App() {
                   (() => {
                     const deviceSummary = getDeviceShareSummary(profileData.deviceTypeIndex?.chartData);
                     return (
-                      <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+                      <div data-plan-section="deviceShare" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                         isDeviceShareHidden
                           ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
                           : "border-slate-100 bg-white hover:border-slate-200"
@@ -8555,7 +8614,7 @@ export default function App() {
                   (() => {
                     const demoSummary = getDemographicsSummary(profileData.demographics);
                     return (
-                      <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+                      <div data-plan-section="demographics" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                         isDemographicsHidden
                           ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
                           : "border-slate-100 bg-white hover:border-slate-200"
@@ -8669,7 +8728,7 @@ export default function App() {
                   (() => {
                     const temporalSummary = getTemporalSummary(profileData.temporalPatterns);
                     return (
-                      <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+                      <div data-plan-section="temporal" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
                         isTemporalHidden
                           ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
                           : "border-slate-100 bg-white hover:border-slate-200"
@@ -8775,6 +8834,7 @@ export default function App() {
 
                 {/* Channel Strategy & Activation Plan (when Media Plan Analysis is present) */}
                 {profileData.channelStrategy && (!isShareView || !isChannelsHidden) && (
+                  <div data-plan-section="channels">
                   <ChannelStrategySection
                     data={profileData.channelStrategy}
                     ctvPublishers={profileData.ctvPublishers ?? []}
@@ -8797,18 +8857,32 @@ export default function App() {
                     onToggleActive={(inactive) => handleToggleSectionActive("channels", inactive)}
                     scoutPreview={!isShareView ? scoutPreview?.changes : null}
                   />
+                  </div>
                 )}
 
                 {/* Data Partners research and its competitive landscape, just above the Executive Summary */}
                 {partnerEvidence && partnerEvidence.datasets.length > 0 && (!isShareView || !isDataPartnersHidden) && (
                   <DataPartnersPanel
                     evidence={partnerEvidence}
+                    use={partnerFigureUse}
                     liveProviders={partnerProviders}
                     isShareView={isShareView}
                     isHidden={isDataPartnersHidden}
                     onToggleHidden={handleToggleSectionActive}
                     onUpdate={activeSavedId ? () => setIsPartnerResearchOpen(true) : undefined}
                     onExport={() => setPartnerExportKind("partners")}
+                  />
+                )}
+
+                {partnerCharts.length > 0 && (!isShareView || !isPartnerChartsHidden) && (
+                  <PartnerChartsPanel
+                    charts={partnerCharts}
+                    providers={partnerSlideProviders}
+                    isShareView={isShareView}
+                    isHidden={isPartnerChartsHidden}
+                    onToggleHidden={handleToggleSectionActive}
+                    onChange={isShareView ? undefined : handleChangePartnerCharts}
+                    onExport={() => setPartnerExportKind("chart-0")}
                   />
                 )}
 
@@ -8829,6 +8903,7 @@ export default function App() {
 
                 {/* Executive Summary Blueprint (placed after Channel Strategy) */}
                 {(!isShareView || !isExecutiveSummaryHidden) && (
+                  <div data-plan-section="executiveSummary">
                   <ExecutiveBriefSection
                     brief={profileData.executiveBrief}
                     legacySummary={profileData.executiveSummary}
@@ -8848,6 +8923,7 @@ export default function App() {
                     learnings={hiddenSections.has("performanceLearnings") ? undefined : profileData.performanceLearnings}
                     slidePlanKey={slidePlanKey}
                   />
+                  </div>
                 )}
 
               {/* Sourcing and Grounding List */}
@@ -10281,8 +10357,9 @@ export default function App() {
       {partnerExportKind && partnerEvidence && (
         <DataPartnersExportModal
           evidence={partnerEvidence}
+          use={partnerFigureUse}
           providers={partnerSlideProviders}
-          hidden={{ dataPartners: isDataPartnersHidden, competitive: isCompetitiveHidden }}
+          hidden={{ dataPartners: isDataPartnersHidden, competitive: isCompetitiveHidden, charts: isPartnerChartsHidden }}
           advertiserName={advertiserName}
           initialKind={partnerExportKind}
           onClose={() => setPartnerExportKind(undefined)}
@@ -10295,6 +10372,8 @@ export default function App() {
           planId={activeSavedId}
           advertiserName={advertiserName}
           brief={researchBrief}
+          currentPins={partnerEvidence?.pinned || []}
+          currentCharts={partnerCharts.length}
           currentDatasetIds={(partnerEvidence?.datasets || []).map((d) => d.id)}
           getRevision={async () => {
             await queueAutoSave(activeSavedId);

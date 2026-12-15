@@ -1,6 +1,8 @@
 import React from "react";
-import { ArrowRightLeft, Database, Download, MapPin, RefreshCw, ShieldCheck } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, Database, Download, MapPin, Pin, RefreshCw, ShieldCheck } from "lucide-react";
+import { figureCounts, type FigureUse } from "../research/citedFigures";
 import { clientPeriod, type PartnerEvidence, type PartnerProvider } from "../research/partnerData";
+import { DATA_PARTNERS_SECTION } from "../research/partnerSections";
 import { PartnerLogo } from "./PartnerLogo";
 import { SectionVisibilityButton } from "./SectionVisibilityButton";
 
@@ -10,6 +12,8 @@ import { SectionVisibilityButton } from "./SectionVisibilityButton";
 
 interface Props {
   evidence: PartnerEvidence;
+  /** Which figures the plan cites; null on plans that keep no record of them. */
+  use: FigureUse | null;
   /** The partners as an admin has them now, so a logo uploaded after the plan was made still shows. */
   liveProviders?: PartnerProvider[];
   isShareView: boolean;
@@ -21,9 +25,9 @@ interface Props {
   onExport?: () => void;
 }
 
-export const DATA_PARTNERS_SECTION = "dataPartners";
+export { DATA_PARTNERS_SECTION };
 
-export function DataPartnersPanel({ evidence, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport }: Props) {
+export function DataPartnersPanel({ evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport }: Props) {
   const providers = evidence.providers.map((p) => {
     const live = liveProviders?.find((l) => l.id === p.id);
     return { ...p, logoUrl: live?.logoUrl || p.logoUrl };
@@ -31,8 +35,11 @@ export function DataPartnersPanel({ evidence, liveProviders, isShareView, isHidd
   const providerFor = (id: string) => providers.find((p) => p.id === id) ?? providers[0];
   const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
 
+  const counts = figureCounts(evidence, use);
+
   return (
     <div
+      data-plan-section={DATA_PARTNERS_SECTION}
       className={`group relative rounded-2xl border overflow-hidden transition-all ${
         isHidden ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70" : "border-indigo-100 bg-white shadow-xs"
       }`}
@@ -71,8 +78,9 @@ export function DataPartnersPanel({ evidence, liveProviders, isShareView, isHidd
         </div>
       </div>
 
-      <div className="grid grid-cols-3 divide-x divide-slate-100 border-b border-slate-100 text-center">
-        <Stat value={evidence.factCount} label={`verified data point${evidence.factCount === 1 ? "" : "s"}`} />
+      <div className={`grid ${counts.total || !isShareView ? "grid-cols-3" : "grid-cols-2"} divide-x divide-slate-100 border-b border-slate-100 text-center`}>
+        {/* A client is not shown "0 cited"; a planner needs to know. */}
+        {(counts.total > 0 || !isShareView) && <Stat value={counts.total} label={counts.label} />}
         <Stat value={evidence.datasets.length} label={`partner dataset${evidence.datasets.length === 1 ? "" : "s"}`} />
         <Stat value={providers.length} label={`data partner${providers.length === 1 ? "" : "s"}`} />
       </div>
@@ -92,13 +100,15 @@ export function DataPartnersPanel({ evidence, liveProviders, isShareView, isHidd
                   {d.markets.length > 0 && (
                     <span className="inline-flex items-center gap-0.5"><MapPin className="w-2.5 h-2.5" />{d.markets.slice(0, 5).join(", ")}{d.markets.length > 5 ? ` +${d.markets.length - 5} more` : ""}</span>
                   )}
-                  <span className="inline-flex items-center gap-0.5"><Database className="w-2.5 h-2.5" />{d.factCount} data point{d.factCount === 1 ? "" : "s"}</span>
+                  {counts.forDataset(d) && <span className="inline-flex items-center gap-0.5"><Database className="w-2.5 h-2.5" />{counts.forDataset(d)}</span>}
                 </div>
               </div>
             </li>
           );
         })}
       </ul>
+
+      {use && <PlanFigures use={use} isShareView={isShareView} pinned={evidence.pinned ?? []} />}
 
       {/* A budget move the data made is the one place partner data changed the plan, not just
           supported it, so the client sees what moved and the figure that moved it. */}
@@ -116,6 +126,73 @@ export function DataPartnersPanel({ evidence, liveProviders, isShareView, isHidd
             ))}
           </ul>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Scrolls to where a figure is cited. The section may be folded, so it is outlined for a moment. */
+function goTo(section: string) {
+  const el = document.querySelector<HTMLElement>(`[data-plan-section="${section}"]`);
+  if (!el) return;
+  el.style.scrollMarginTop = "96px"; // clear of the page's fixed header
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.animate([{ outline: "3px solid #6366f1", outlineOffset: "4px" }, { outline: "3px solid transparent", outlineOffset: "4px" }], { duration: 2200 });
+}
+
+/**
+ * The figures themselves. Clients see only those the plan cites; planners also see what it was given
+ * and did not use, so they can add one or pin it.
+ */
+function PlanFigures({ use, isShareView, pinned }: { use: FigureUse; isShareView: boolean; pinned: string[] }) {
+  const [open, setOpen] = React.useState(false);
+  const [showUnused, setShowUnused] = React.useState(false);
+  if (use.cited.length === 0 && (isShareView || use.uncited.length === 0)) return null;
+  const source = (f: FigureUse["uncited"][number]) => [f.credit, f.period].filter(Boolean).join(", ");
+  const toggle = "flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer";
+  return (
+    <div className="px-5 md:px-6 pb-4 space-y-2">
+      {!isShareView && use.missedPins.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          <div className="flex items-center gap-1 font-semibold"><Pin className="w-3 h-3" /> Pinned but not used</div>
+          <ul className="mt-1 space-y-0.5">{use.missedPins.map((f) => <li key={f.id}>{f.statement} <span className="text-amber-700">{f.credit}</span></li>)}</ul>
+        </div>
+      )}
+      {use.cited.length > 0 && (
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={toggle}>
+          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? "rotate-180" : ""}`} /> Partner figures in this plan ({use.cited.length})
+        </button>
+      )}
+      {open && (
+        <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100 border-y border-slate-100">
+          {use.cited.map(({ figure: f, places }) => (
+            <li key={f.id} className="py-1.5 text-xs leading-snug text-slate-700">
+              {!isShareView && pinned.includes(f.id) && <Pin className="inline w-3 h-3 mr-1 text-indigo-600" aria-label="Pinned" />}
+              {f.statement}
+              <span className="block text-[10px] text-slate-500">
+                <span className="font-semibold">{source(f)}</span>
+                {places.map((p) => (
+                  <React.Fragment key={p.label}> · <button type="button" onClick={() => goTo(p.section)} className="text-indigo-600 hover:underline cursor-pointer">{p.label}</button></React.Fragment>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!isShareView && use.uncited.length > 0 && (
+        <>
+          <button type="button" onClick={() => setShowUnused((v) => !v)} aria-expanded={showUnused} className={`${toggle} text-slate-500 hover:text-slate-800`}>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showUnused ? "rotate-180" : ""}`} /> Given to the plan but not cited ({use.uncited.length})
+          </button>
+          {showUnused && (
+            <>
+              <p className="text-[10px] text-slate-400">Only your team sees these. A figure reworded or rounded heavily, or only in a hidden section, is listed here too.</p>
+              <ul className="max-h-60 overflow-y-auto space-y-1">
+                {use.uncited.map((f) => <li key={f.id} className="text-xs leading-snug text-slate-600">{f.statement} <span className="text-[10px] text-slate-400">{source(f)}</span></li>)}
+              </ul>
+            </>
+          )}
+        </>
       )}
     </div>
   );

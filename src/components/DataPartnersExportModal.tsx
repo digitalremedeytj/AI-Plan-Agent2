@@ -2,6 +2,7 @@ import React from "react";
 import { createPortal } from "react-dom";
 import { jsPDF } from "jspdf";
 import { Check, Copy, Download, FileText, Loader2, MonitorPlay, ShieldCheck, X } from "lucide-react";
+import type { FigureUse } from "../research/citedFigures";
 import type { PartnerEvidence, PartnerProvider } from "../research/partnerData";
 import { partnerSlideFileName, partnerSlides, type PartnerSlideKind } from "../research/partnerSlides";
 import { captureElementToCanvas } from "../utils/html2canvasPolyfill";
@@ -14,8 +15,9 @@ import { prepareLogo } from "./useTrimmedLogo";
 
 interface Props {
   evidence: PartnerEvidence;
+  use: FigureUse | null;
   providers: Array<Pick<PartnerProvider, "id" | "name" | "logoUrl" | "color">>;
-  hidden: { dataPartners: boolean; competitive: boolean };
+  hidden: { dataPartners: boolean; competitive: boolean; charts: boolean };
   advertiserName: string;
   initialKind?: PartnerSlideKind;
   onClose: () => void;
@@ -28,7 +30,7 @@ const CAPTURE_SCALE = 4 / 3;
 const EXPORT = { width: 2560, height: 1440, ratio: "16:9" };
 const PREVIEW_WIDTH = 760;
 
-export function DataPartnersExportModal({ evidence, providers, hidden, advertiserName, initialKind, onClose, onExported }: Props) {
+export function DataPartnersExportModal({ evidence, use, providers, hidden, advertiserName, initialKind, onClose, onExported }: Props) {
   const specs = partnerSlides(evidence, hidden);
   const [selected, setSelected] = React.useState<PartnerSlideKind[]>(specs.map((s) => s.kind));
   const [active, setActive] = React.useState<PartnerSlideKind | undefined>(initialKind && specs.some((s) => s.kind === initialKind) ? initialKind : specs[0]?.kind);
@@ -147,7 +149,7 @@ export function DataPartnersExportModal({ evidence, providers, hidden, advertise
               <>
                 <div className="rounded-xl border border-slate-200 shadow-sm overflow-hidden bg-white" style={{ width: width * previewScale, height: height * previewScale }}>
                   <div style={{ width, height, transform: `scale(${previewScale})`, transformOrigin: "top left" }}>
-                    <DataPartnersSlide kind={activeSpec.kind} evidence={evidence} providers={providers} width={width} height={height} />
+                    <DataPartnersSlide kind={activeSpec.kind} evidence={evidence} use={use} providers={providers} width={width} height={height} />
                   </div>
                 </div>
                 {error && <p className="text-xs text-rose-600">{error}</p>}
@@ -174,7 +176,7 @@ export function DataPartnersExportModal({ evidence, providers, hidden, advertise
       <div style={{ position: "fixed", left: "-99999px", top: 0, pointerEvents: "none", zIndex: -9999 }} aria-hidden="true">
         {specs.map((s) => (
           <div key={s.kind} ref={(el) => { captureRefs.current[s.kind] = el; }} style={{ width, height, overflow: "hidden" }}>
-            <DataPartnersSlide kind={s.kind} evidence={evidence} providers={providers} width={width} height={height} />
+            <DataPartnersSlide kind={s.kind} evidence={evidence} use={use} providers={providers} width={width} height={height} />
           </div>
         ))}
       </div>

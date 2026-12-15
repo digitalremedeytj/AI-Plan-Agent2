@@ -34,10 +34,12 @@ import {
   buildResearchDatasetRecord,
   ResearchDatasetNotFoundError,
   type PartnerProvidersRecord,
+  type ResearchVerticalsRecord,
   type ResearchDataset,
   type ResearchDatasetInput,
   type ResearchDatasetSummary,
 } from "./types";
+import type { Vertical } from "../research/datasetLabels";
 import { toDatasetSummary, type PartnerProviderOverride } from "../research/partnerData";
 import { EMPTY_PEOPLE, type PeopleDirectory, type PeopleRecord } from "../people/people";
 
@@ -529,7 +531,7 @@ export class LocalFileAdapter implements StorageAdapter {
   async listResearchDatasets(options: ListPlansOptions = {}): Promise<ResearchDatasetSummary[]> {
     await this.init();
     const summaries: ResearchDatasetSummary[] = [];
-    for (const file of fs.readdirSync(this.researchDir).filter((f) => f.endsWith(".json") && f !== "providers.json")) {
+    for (const file of fs.readdirSync(this.researchDir).filter((f) => f.endsWith(".json") && f !== "providers.json" && f !== "verticals.json")) {
       const dataset = readJson<ResearchDataset>(path.join(this.researchDir, file));
       if (!dataset?.id || (dataset.archived && !options.includeArchived)) continue;
       summaries.push(toDatasetSummary(dataset));
@@ -579,10 +581,23 @@ export class LocalFileAdapter implements StorageAdapter {
     return record;
   }
 
-  // Dataset ids are UUIDs; "providers" is reserved for the provider record in the same folder.
+  async getResearchVerticals(): Promise<ResearchVerticalsRecord | null> {
+    await this.init();
+    return readJson<ResearchVerticalsRecord>(path.join(this.researchDir, "verticals.json"));
+  }
+
+  async saveResearchVerticals(verticals: Vertical[], actor: string, expectedRevision: number): Promise<ResearchVerticalsRecord> {
+    const currentRevision = (await this.getResearchVerticals())?.revision ?? 0;
+    if (currentRevision !== expectedRevision) throw new RevisionConflictError(currentRevision, "The verticals were changed by someone else.");
+    const record: ResearchVerticalsRecord = { revision: currentRevision + 1, verticals, updatedAt: new Date().toISOString(), updatedBy: actor };
+    writeJsonAtomic(path.join(this.researchDir, "verticals.json"), record);
+    return record;
+  }
+
+  // Dataset ids are UUIDs; these names are reserved for the other records in the same folder.
   private researchPath(id: string): string {
     const safe = safeFileId(id);
-    return path.join(this.researchDir, `${safe === "providers" ? "_providers" : safe}.json`);
+    return path.join(this.researchDir, `${safe === "providers" || safe === "verticals" ? `_${safe}` : safe}.json`);
   }
 
   private campaignPath(id: string): string {
@@ -592,7 +607,8 @@ export class LocalFileAdapter implements StorageAdapter {
 
 export function toSummary(plan: StoredPlan): PlanSummary {
   const { payload, ...summary } = plan;
-  return summary;
+  const verticals = (payload as { verticals?: unknown } | undefined)?.verticals;
+  return Array.isArray(verticals) && verticals.length > 0 ? { ...summary, verticals: verticals.filter((v): v is string => typeof v === "string") } : summary;
 }
 
 export function sortByUpdatedDesc<T extends { updatedAt: string }>(records: T[]): T[] {

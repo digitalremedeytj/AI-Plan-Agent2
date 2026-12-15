@@ -6,6 +6,8 @@ import { BUDGET_STRATEGY_LABELS, normalizeBudgetStrategyMode } from "../planning
 import { effectiveBriefSections } from "../research/executiveBriefSlides";
 import { isPersonaShared } from "../research/personaVisibility";
 import { clientPeriod } from "../research/partnerData";
+import { chartCaption, clientCharts, timesAverage } from "../research/partnerCharts";
+import { figureCounts, figureUse } from "../research/citedFigures";
 import { competitiveHighlights, formatSpend } from "../research/partnerReinforcement";
 
 export function exportProfileToMarkdown(
@@ -52,14 +54,31 @@ export function exportProfileToMarkdown(
   const partners = profile.partnerEvidence;
   if (partners && partners.datasets.length > 0 && !hidden.has("dataPartners")) {
     const credits = [...new Set(partners.datasets.map((d) => d.providerLabel))];
+    const use = figureUse(profile);
+    const counts = figureCounts(partners, use);
     markdown += `## Data Partners\n\n`;
-    markdown += `Built on licensed research from ${credits.join(", ")}: ${partners.factCount} verified data points across ${partners.datasets.length} partner dataset${partners.datasets.length === 1 ? "" : "s"}.\n\n`;
+    markdown += `Built on licensed research from ${credits.join(", ")}: ${counts.total ? `${counts.total} ${counts.label}, from` : "drawn from"} ${partners.datasets.length} partner dataset${partners.datasets.length === 1 ? "" : "s"}.\n\n`;
     for (const d of partners.datasets) {
-      const meta = [clientPeriod(d.period), d.markets.slice(0, 6).join(", "), `${d.factCount} data points`].filter(Boolean).join(" · ");
+      const meta = [clientPeriod(d.period), d.markets.slice(0, 6).join(", "), counts.forDataset(d)].filter(Boolean).join(" · ");
       markdown += `- **${d.providerLabel}**: ${d.description} (${meta})\n`;
+    }
+    if (use?.cited.length) {
+      markdown += `\n**Partner figures in this plan**\n\n`;
+      for (const { figure } of use.cited) markdown += `- ${figure.statement} (${[figure.credit, figure.period].filter(Boolean).join(", ")})\n`;
+      markdown += `\n`;
     }
     for (const c of partners.allocationChanges || []) markdown += `- **What the partner data changed: ${c.title}**. ${c.reason}\n`;
     markdown += `\n`;
+  }
+  const charts = clientCharts(profile);
+  if (charts.length > 0) {
+    markdown += `## What the Data Shows\n\n`;
+    for (const c of charts) {
+      markdown += `### ${c.title}\n\n*${[chartCaption(c), `Source: ${c.providerLabel}`].filter(Boolean).join(" · ")}*\n\n`;
+      markdown += `| | ${c.kind === "index" ? "Index (average = 100)" : "Value"} |\n| --- | --- |\n`;
+      for (const p of c.points) markdown += `| ${p.label} | ${p.display}${c.kind === "index" ? ` (${timesAverage(p.value)})` : ""} |\n`;
+      markdown += `\n`;
+    }
   }
   const landscape = partners?.competitive;
   if (landscape && !hidden.has("competitiveLandscape")) {

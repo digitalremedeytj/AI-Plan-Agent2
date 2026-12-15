@@ -92,10 +92,21 @@ src/research/           Crawl, Brief of Record (the audience every step is built
                         Statista, Census. Files are read into fact cards at upload, a person
                         approves them, and only approved facts reach a plan, as a fifth "Partner
                         Data" dossier credited to the partner; another client's deliverable never
-                        names that client in the plan), partnerReinforcement (partner research on
+                        names that client in the plan), datasetLabels (who a dataset is for, its
+                        verticals and tags, and the rules for suggesting and filtering research;
+                        labels are internal, and nothing is suggested until a person has confirmed
+                        them), factReview (which figures need a closer look, finding a figure in its
+                        source file, joining a second reading to a review),
+                        libraryHealth (how old research is, and the Coverage view), citedFigures (which partner
+                        figures the plan cites and where; computed from the plan on screen, never
+                        stored, and it also decides which figures a share link carries), partnerShare (what a share link may carry of a plan's research: a
+                        new internal profile field must be dropped there), partnerReinforcement
+                        (partner research on
                         a finished plan: narrative rewrite, budget moves that must cite approved
-                        figures, the competitive landscape whose values code reads from facts,
-                        and library suggestions for a brief),
+                        figures, and the competitive landscape whose values code reads from facts),
+                        partnerCharts ("What the data shows": the model picks which figures belong
+                        together, code supplies every value and drops any chart that is not a fair
+                        comparison; no charts is a normal result),
                         publisherRationale (the 'why' for a CTV publisher a planner adds;
                         the browser merges it in and auto-save writes it), and rfpPackage (an RFP uploaded with its attachments: file roles, the
                         brief text built from the reading, missing attachments, conflicts).

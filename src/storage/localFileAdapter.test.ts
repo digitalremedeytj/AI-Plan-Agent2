@@ -341,3 +341,18 @@ test("provider logos save with a revision check, and the record does not show up
   await assert.rejects(adapter.savePartnerProviders([], "Ana", 0), RevisionConflictError);
   assert.deepEqual(await adapter.listResearchDatasets(), []);
 });
+
+test("a dataset's labels survive an edit and an archive, and the verticals list is not listed as research", async () => {
+  const adapter = new LocalFileAdapter(fs.mkdtempSync(path.join(os.tmpdir(), "labels-")));
+  const labels = { audience: "vertical" as const, verticals: ["retail"], tags: ["loyalty"], labelsConfirmedAt: "2026-12-15", labelsConfirmedBy: "Ana" };
+  const created = await adapter.createResearchDataset({ ...researchInput(), ...labels });
+  await adapter.updateResearchDataset(created.id, { ...researchInput(), ...labels, title: "Renamed" }, created.revision);
+  await adapter.archiveResearchDataset(created.id, "Ana");
+  const [kept] = await adapter.listResearchDatasets({ includeArchived: true });
+  assert.deepEqual([kept.audience, kept.verticals, kept.tags, kept.labelsConfirmedBy], ["vertical", ["retail"], ["loyalty"], "Ana"]);
+
+  const saved = await adapter.saveResearchVerticals([{ id: "retail", name: "Retail", hint: "" }], "Ana", 0);
+  assert.equal(saved.revision, 1);
+  await assert.rejects(adapter.saveResearchVerticals([], "Ben", 0), RevisionConflictError);
+  assert.equal((await adapter.listResearchDatasets({ includeArchived: true })).length, 1);
+});

@@ -1,6 +1,7 @@
 import React from "react";
 import { BarChart3, Download, Trophy } from "lucide-react";
 import { clientPeriod, type PartnerProvider } from "../research/partnerData";
+import { COMPETITIVE_SECTION } from "../research/partnerSections";
 import { competitiveHighlights, formatSpend, type CompetitiveLandscape, type CompetitiveRow } from "../research/partnerReinforcement";
 import { PartnerLogo } from "./PartnerLogo";
 import { SectionVisibilityButton } from "./SectionVisibilityButton";
@@ -9,7 +10,7 @@ import { SectionVisibilityButton } from "./SectionVisibilityButton";
 // read from an approved figure by code (normalizeCompetitive), so the panel can show exact numbers
 // next to the partner's logo without a model having typed any of them.
 
-export const COMPETITIVE_SECTION = "competitiveLandscape";
+export { COMPETITIVE_SECTION };
 
 interface Props {
   landscape: CompetitiveLandscape;
@@ -25,7 +26,7 @@ export function CompetitiveLandscapePanel({ landscape, provider, isShareView, is
   // Recomputed from the rows (pure arithmetic), so a wording fix reaches plans already saved.
   const highlights = competitiveHighlights(landscape);
   return (
-    <div
+    <div data-plan-section={COMPETITIVE_SECTION}
       className={`group relative rounded-2xl border p-5 md:p-6 transition-all ${
         isHidden ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70" : "border-slate-200 bg-white shadow-xs"
       }`}

@@ -11,6 +11,8 @@ import type { PlanVsActual } from "../performance/planVsActual";
 import type { PreparedFile } from "../performance/browserFiles";
 import type { PerformanceCampaignSummary } from "../storage/types";
 import type { PartnerProvider, PartnerProviderOverride, ResearchDataset, ResearchDatasetSummary } from "../research/partnerData";
+import type { SourceView } from "../research/factReview";
+import type { LabelProposal, Vertical } from "../research/datasetLabels";
 import type { UsageSummary } from "../usage/usageSummary";
 import type { DashboardData } from "../usage/dashboard";
 import type { DashboardConfig, DashboardLink, ScoutLog } from "../storage/types";
@@ -1016,6 +1018,29 @@ export function savePartnerProviders(overrides: PartnerProviderOverride[], revis
   return request(`/api/research/providers`, { method: "PUT", body: JSON.stringify({ overrides, revision }) });
 }
 
+export function getResearchVerticals(): Promise<{ verticals: Vertical[]; revision: number }> {
+  return request(`/api/research/verticals`);
+}
+
+export function saveResearchVerticals(verticals: Vertical[], revision: number): Promise<{ verticals: Vertical[]; revision: number }> {
+  return request(`/api/research/verticals`, { method: "PUT", body: JSON.stringify({ verticals, revision }) });
+}
+
+/** How many plans each vertical had in the last 90 days, and how many name none. */
+export function getPlanVerticals(): Promise<{ plans: Record<string, number>; noVertical: number }> {
+  return request(`/api/research/plan-verticals`);
+}
+
+/** AI-proposed labels for research nobody has labelled yet. Saves nothing. */
+export async function suggestResearchLabels(): Promise<LabelProposal[]> {
+  const body = await longRequest<{ proposals: LabelProposal[] }>(`/api/research/suggest-labels`, { method: "POST", body: JSON.stringify({}) });
+  return body.proposals || [];
+}
+
+export function suggestBriefLabels(brief: { advertiserName: string; url: string; text: string }): Promise<{ verticals: string[]; tags: string[]; source: "advertiser" | "suggested" }> {
+  return request(`/api/research/suggest-brief-labels`, { method: "POST", body: JSON.stringify(brief) });
+}
+
 export async function listResearchDatasets(): Promise<ResearchDatasetSummary[]> {
   const body = await request<{ datasets: ResearchDatasetSummary[] }>(`/api/research/datasets`);
   return body.datasets || [];
@@ -1039,7 +1064,7 @@ export function uploadResearch(
   return longRequest(`/api/research/datasets`, { method: "POST", body: form }, onProgress);
 }
 
-export async function updateResearchDataset(id: string, expectedRevision: number, edit: Partial<ResearchDataset>): Promise<ResearchDataset> {
+export async function updateResearchDataset(id: string, expectedRevision: number, edit: Partial<ResearchDataset> & { confirmLabels?: boolean }): Promise<ResearchDataset> {
   const body = await request<{ dataset: ResearchDataset }>(`/api/research/datasets/${encodeURIComponent(id)}`, {
     method: "PUT",
     headers: { "If-Match": String(expectedRevision) },
@@ -1052,19 +1077,34 @@ export async function archiveResearchDataset(id: string): Promise<void> {
   await request(`/api/research/datasets/${encodeURIComponent(id)}/archive`, { method: "POST", body: JSON.stringify({}) });
 }
 
+export interface FigureSelection {
+  used: import("../research/partnerData").PlanFigure[];
+  leftOut: import("../research/partnerData").PlanFigure[];
+  pinned: string[];
+  droppedPins: number;
+}
+
+/** Which approved figures a plan would be given. No AI, so it can be asked for as pins change. */
+export async function previewFigureSelection(body: { datasetIds: string[]; pinned: string[]; planId?: string; advertiserName?: string; text?: string; geography?: string }): Promise<FigureSelection> {
+  return request<FigureSelection>("/api/research/preview-selection", { method: "POST", body: JSON.stringify(body) });
+}
+
 export interface PartnerResearchPreview {
   revision: number;
   evidence: import("../research/partnerData").PartnerEvidence;
   /** Approved figures that did not fit in the plan. */
   leftOut?: import("../research/partnerData").PartnerLeftOut[];
+  /** Pins whose figure is no longer approved or whose research is not chosen. */
+  droppedPins?: number;
   narrative: import("../research/partnerReinforcement").NarrativeChange[];
   proposals: Array<import("../research/partnerReinforcement").AllocationProposal & { changes: Array<{ kind: string; label: string; before: string; after: string; channelId?: string }> }>;
   competitive: import("../research/partnerReinforcement").CompetitiveLandscape | null;
-  errors: { narrative: string | null; proposals: string | null; competitive: string | null };
+  charts?: import("../research/partnerCharts").PartnerChart[];
+  errors: { narrative: string | null; proposals: string | null; competitive: string | null; charts?: string | null };
 }
 
 /** Prepares partner research for a finished plan: rewritten narrative, landscape, budget moves. Changes nothing. */
-export async function previewPartnerResearch(planId: string, body: { expectedRevision: number; datasetIds: string[] }): Promise<PartnerResearchPreview> {
+export async function previewPartnerResearch(planId: string, body: { expectedRevision: number; datasetIds: string[]; pinned: string[] }): Promise<PartnerResearchPreview> {
   return longRequest<PartnerResearchPreview>(`/api/plans/${encodeURIComponent(planId)}/partner-research/preview`, { method: "POST", body: JSON.stringify(body) });
 }
 
@@ -1074,12 +1114,37 @@ export async function applyPartnerResearch(
   body: {
     expectedRevision: number;
     datasetIds: string[];
+    pinned: string[];
     narrative: PartnerResearchPreview["narrative"];
     competitive: PartnerResearchPreview["competitive"];
+    charts: import("../research/partnerCharts").PartnerChart[];
     proposals: PartnerResearchPreview["proposals"];
   },
-): Promise<{ plan: StoredPlan; applied: string[]; stale: string[]; budgetChanges: number }> {
+): Promise<{ plan: StoredPlan; applied: string[]; stale: string[]; budgetChanges: number; missedPins?: string[] }> {
   return request(`/api/plans/${encodeURIComponent(planId)}/partner-research/apply`, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** An original file's contents, as a blob URL the caller must revoke. */
+export async function researchFileUrl(datasetId: string, fileId: string): Promise<string> {
+  const res = await authFetch(`/api/research/datasets/${encodeURIComponent(datasetId)}/files/${encodeURIComponent(fileId)}`);
+  if (!res.ok) throw new ApiError(res.status, "That file could not be opened.", null);
+  return URL.createObjectURL(await res.blob());
+}
+
+/** The rows or lines of a spreadsheet or document around a figure. */
+export function viewResearchSource(datasetId: string, fileId: string, at: { location: string; figure: string; sheet?: string }): Promise<SourceView> {
+  const query = new URLSearchParams({ location: at.location, figure: at.figure, ...(at.sheet ? { sheet: at.sheet } : {}) });
+  return request(`/api/research/datasets/${encodeURIComponent(datasetId)}/files/${encodeURIComponent(fileId)}/view?${query}`);
+}
+
+/** Figures to review whose number is not in the spreadsheet they were read from. */
+export function checkResearchFigures(datasetId: string): Promise<{ notInSource: string[]; unreadable: string[] }> {
+  return request(`/api/research/datasets/${encodeURIComponent(datasetId)}/checks`);
+}
+
+/** Reads the stored files again and adds what was missed. Takes minutes; reviewed figures never change. */
+export function rereadResearch(datasetId: string): Promise<{ dataset: ResearchDataset; added: number; repeats: number; overLimit: number }> {
+  return longRequest(`/api/research/datasets/${encodeURIComponent(datasetId)}/reread`, { method: "POST", body: JSON.stringify({}) });
 }
 
 /** Opens an original file in a new tab. The route needs the session, so it is fetched, not linked. */

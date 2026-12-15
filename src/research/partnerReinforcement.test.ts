@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PARTNER_DOSSIER_LABEL, PARTNER_LICENSED_TIER, toDatasetSummary, type ResearchDataset, type ResearchFact } from "./partnerData";
+import { PARTNER_DOSSIER_LABEL, PARTNER_LICENSED_TIER, type ResearchDataset, type ResearchFact } from "./partnerData";
 import {
   allocationInput,
   applyNarrativeChanges,
@@ -13,7 +13,6 @@ import {
   normalizeCompetitive,
   parseFigure,
   proposalOps,
-  suggestDatasets,
   verifyCompetitive,
   verifyProposal,
 } from "./partnerReinforcement";
@@ -179,16 +178,6 @@ test("attaching partner research replaces earlier partner sources and dossier bu
   assert.deepEqual(profile.researchSnapshot.dossiers.map((d: any) => d.text), ["a", "new"]);
   assert.equal(profile.partnerEvidence.allocationChanges.length, 1);
   assert.equal(profile.partnerEvidence.factCount, 3);
-});
-
-test("a brief is offered other advertisers' research in its category or markets, never its own or unapproved", () => {
-  const fiber = toDatasetSummary(dataset(spendFacts(), { advertiserName: "Gateway Fiber", advertiserKey: "gateway fiber" }));
-  const gaming = toDatasetSummary(dataset(spendFacts(), { advertiserName: "", advertiserKey: "", category: "Commercial gaming", title: "Gaming revenue", description: "State gaming revenue.", markets: ["Nevada"] }));
-  const pending = toDatasetSummary(dataset([fact("x", "$1", { status: "pending" })], { advertiserName: "Other", advertiserKey: "other" }));
-  const forMetronet = suggestDatasets([fiber, gaming, pending], { advertiserName: "Metronet", text: "Fiber internet provider, home internet switchers", geography: "Boston, MA; Detroit, MI" });
-  assert.deepEqual(forMetronet.map((s) => s.id), [fiber.id]);
-  assert.match(forMetronet[0].reason, /Same category/);
-  assert.deepEqual(suggestDatasets([fiber], { advertiserName: "Gateway Fiber", text: "fiber internet", geography: "" }), [], "its own research is already ticked");
 });
 
 test("a budget move or landscape sent back to be saved is checked again against the facts as they stand", () => {

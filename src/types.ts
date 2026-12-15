@@ -556,6 +556,10 @@ export interface SavedProfile {
   /** "Use only these media types": the plan holds exactly briefMediaTypes. */
   briefMediaTypesOnly?: boolean;
   additionalContext: string;
+  /** The advertiser's verticals and subject tags, for finding partner research. Internal: never on a share link. See src/research/datasetLabels.ts. */
+  verticals?: string[];
+  verticalsSource?: "planner" | "advertiser" | "suggested";
+  briefTags?: string[];
   targetPersonas?: string[];
   budget?: string;
   campaignLength?: string;

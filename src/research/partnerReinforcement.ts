@@ -1,6 +1,5 @@
 // Partner research after a plan exists, and what it adds on top of the prose: the competitive
-// landscape built from partner spend data, budget moves the data argues for, and library datasets
-// worth suggesting for a new brief.
+// landscape built from partner spend data, and budget moves the data argues for.
 //
 // The model chooses; code supplies every number. The competitive landscape's values are parsed
 // from the approved facts the model points at, never typed by it, and an allocation reason may
@@ -8,7 +7,9 @@
 
 import {
   clientPeriod,
+  factPeriod,
   creditFor,
+  creditForPlan,
   isPartnerTier,
   partnerSources,
   PARTNER_DOSSIER_LABEL,
@@ -18,10 +19,9 @@ import {
   type PartnerProvider,
   type PartnerProviderId,
   type ResearchDataset,
-  type ResearchDatasetSummary,
   type ResearchFact,
 } from "./partnerData";
-import { rankFacts, TOPIC_STOP_WORDS, type PartnerBrief } from "./factRelevance";
+import { rankFacts, type PartnerBrief } from "./factRelevance";
 
 // ---- Figures ----
 
@@ -59,10 +59,10 @@ export interface FactRef {
   credit: string;
 }
 
-export function factRefs(datasets: ResearchDataset[], providers?: PartnerProvider[], filter: (f: ResearchFact) => boolean = () => true, max = 160, brief?: PartnerBrief): FactRef[] {
+export function factRefs(datasets: ResearchDataset[], providers?: PartnerProvider[], filter: (f: ResearchFact) => boolean = () => true, max = 160, brief?: PartnerBrief, planAdvertiser?: string): FactRef[] {
   const queues = datasets.filter((d) => !d.archived).map((dataset) => ({
     dataset,
-    credit: creditFor(dataset, providers),
+    credit: planAdvertiser === undefined ? creditFor(dataset, providers) : creditForPlan(dataset, planAdvertiser, providers),
     facts: rankFacts(dataset.facts.filter((f) => f.status === "approved" && filter(f)), dataset, brief),
   }));
   const refs: FactRef[] = [];
@@ -76,10 +76,10 @@ export function factRefs(datasets: ResearchDataset[], providers?: PartnerProvide
   return refs;
 }
 
-function refLines(refs: FactRef[], planAdvertiser: string): string {
+export function refLines(refs: FactRef[], planAdvertiser: string): string {
   return refs.map(({ ref, fact, dataset, credit }) => {
     const scrub = (s: string) => scrubForAdvertiser(s, dataset.advertiserName, planAdvertiser);
-    const q = [`figure: ${fact.figure}`, `measure: ${fact.measure}`, fact.population && `population: ${scrub(fact.population)}`, fact.geography && `geography: ${fact.geography}`, fact.period && `period: ${fact.period}`, `source: ${credit}`].filter(Boolean);
+    const q = [`figure: ${fact.figure}`, `measure: ${fact.measure}`, fact.population && `population: ${scrub(fact.population)}`, fact.geography && `geography: ${scrub(fact.geography)}`, factPeriod(fact, dataset) && `period: ${scrub(factPeriod(fact, dataset))}`, `source: ${credit}`].filter(Boolean);
     return `[${ref}] ${scrub(fact.statement)} (${q.join("; ")})`;
   }).join("\n");
 }
@@ -161,10 +161,10 @@ export const competitiveSchema = {
 };
 
 export function competitiveInput(dataset: ResearchDataset, planAdvertiser: string, providers?: PartnerProvider[]): { input: string; refs: FactRef[] } {
-  const refs = factRefs([dataset], providers, (f) => f.measure === "spend" || f.measure === "share", 120);
+  const refs = factRefs([dataset], providers, (f) => f.measure === "spend" || f.measure === "share", 120, undefined, planAdvertiser);
   return {
     refs,
-    input: `ADVERTISER THIS PLAN IS FOR: ${planAdvertiser}\n\nFIGURES (${creditFor(dataset, providers)}${dataset.period ? `, ${dataset.period}` : ""}):\n${refLines(refs, planAdvertiser)}`,
+    input: `ADVERTISER THIS PLAN IS FOR: ${planAdvertiser}\n\nFIGURES (${creditForPlan(dataset, planAdvertiser, providers)}${dataset.period ? `, ${scrubForAdvertiser(dataset.period, dataset.advertiserName, planAdvertiser)}` : ""}):\n${refLines(refs, planAdvertiser)}`,
   };
 }
 
@@ -217,7 +217,7 @@ export function normalizeCompetitive(
   const markets: CompetitiveMarket[] = [];
   for (const m of Array.isArray(r.markets) ? r.markets : []) {
     const market = String(m?.market ?? "").trim();
-    if (!market || markets.some((x) => sameName(x.market, market))) continue;
+    if (!market || otherClient(market) || markets.some((x) => sameName(x.market, market))) continue;
     const leaderName = String(m?.leader ?? "").trim();
     const leader = leaderName && !otherClient(leaderName) ? leaderName : "";
     const entry: CompetitiveMarket = { market };
@@ -241,9 +241,9 @@ export function normalizeCompetitive(
   const landscape: CompetitiveLandscape = {
     datasetId: dataset.id,
     provider: dataset.provider,
-    providerLabel: creditFor(dataset, options.providers),
-    scope: String(r.scope ?? "").trim().slice(0, 80) || "Markets in this plan",
-    period: clientPeriod(dataset.period),
+    providerLabel: creditForPlan(dataset, options.planAdvertiser, options.providers),
+    scope: scrubForAdvertiser(String(r.scope ?? "").trim(), madeFor, options.planAdvertiser).slice(0, 80) || "Markets in this plan",
+    period: scrubForAdvertiser(clientPeriod(dataset.period), madeFor, options.planAdvertiser),
     ...(totalSpend !== undefined ? { totalSpend } : {}),
     competitors,
     mediaTypes,
@@ -279,7 +279,7 @@ export function verifyCompetitive(raw: any, dataset: ResearchDataset | undefined
   const markets: CompetitiveMarket[] = [];
   for (const m of Array.isArray(raw.markets) ? raw.markets.slice(0, 12) : []) {
     const market = String(m?.market ?? "").trim();
-    if (!market) continue;
+    if (!market || otherClient(market)) continue;
     const entry: CompetitiveMarket = { market };
     if (m.totalSpend !== undefined && backed(m.totalSpend, "spend", market)) entry.totalSpend = Number(m.totalSpend);
     const leader = String(m?.leader ?? "").trim();
@@ -301,9 +301,9 @@ export function verifyCompetitive(raw: any, dataset: ResearchDataset | undefined
   const landscape: CompetitiveLandscape = {
     datasetId: dataset.id,
     provider: dataset.provider,
-    providerLabel: creditFor(dataset, providers),
-    scope: String(raw.scope ?? "").trim().slice(0, 80) || "Markets in this plan",
-    period: clientPeriod(dataset.period),
+    providerLabel: creditForPlan(dataset, planAdvertiser, providers),
+    scope: scrubForAdvertiser(String(raw.scope ?? "").trim(), madeFor, planAdvertiser).slice(0, 80) || "Markets in this plan",
+    period: scrubForAdvertiser(clientPeriod(dataset.period), madeFor, planAdvertiser),
     ...(totalSpend !== undefined ? { totalSpend } : {}),
     competitors,
     mediaTypes,
@@ -469,7 +469,7 @@ export function normalizeAllocationProposals(
  */
 export function verifyProposal(raw: any, datasets: ResearchDataset[], planAdvertiser: string, providers?: PartnerProvider[]): Pick<AllocationProposal, "title" | "reason" | "credits" | "moves"> | null {
   const ids = new Set((Array.isArray(raw?.factIds) ? raw.factIds : []).map(String));
-  const cited = factRefs(datasets, providers, (f) => ids.has(f.id), 500);
+  const cited = factRefs(datasets, providers, (f) => ids.has(f.id), 500, undefined, planAdvertiser);
   if (cited.length === 0) return null;
   const scrub = (s: string) => cited.reduce((acc, c) => scrubForAdvertiser(acc, c.dataset.advertiserName, planAdvertiser), s);
   const title = scrub(String(raw?.title ?? "").trim()).slice(0, 80);
@@ -600,47 +600,4 @@ export function attachPartnerResearch(
     if (partner) dossiers.push({ label: partner.dossier.label, failed: false, text: partner.dossier.text.slice(0, options.snapshotMaxChars) });
     profile.researchSnapshot = { ...(snapshot || { capturedAt: new Date().toISOString() }), dossiers };
   }
-}
-
-// ---- Library suggestions for a new brief ----
-
-const words = (text: string) => new Set(String(text).toLowerCase().match(/[a-z][a-z0-9]{3,}/g)?.filter((w) => !TOPIC_STOP_WORDS.has(w)) ?? []);
-
-export interface DatasetSuggestion {
-  id: string;
-  reason: string;
-}
-
-/**
- * Other advertisers' research that fits this brief: the same category, or the same markets. Never
- * ticked automatically (it was made for another client), only offered, best match first.
- */
-export function suggestDatasets(
-  datasets: ResearchDatasetSummary[],
-  brief: { advertiserName: string; text: string; geography: string },
-  max = 3,
-): DatasetSuggestion[] {
-  const own = toAdvertiserKey(brief.advertiserName);
-  const briefWords = words(`${brief.advertiserName} ${brief.text}`);
-  const geo = String(brief.geography || "").toLowerCase();
-  const scored: Array<DatasetSuggestion & { score: number }> = [];
-  for (const d of datasets) {
-    if (d.archived || d.factCounts.approved === 0 || (own && d.advertiserKey === own)) continue;
-    const categoryWords = [...words(d.category)];
-    const categoryHits = categoryWords.filter((w) => briefWords.has(w));
-    const topicHits = [...words(`${d.title} ${d.description}`)].filter((w) => briefWords.has(w) && !categoryHits.includes(w));
-    const marketHits = geo ? d.markets.filter((m) => {
-      const city = m.toLowerCase().split(/[,-]/)[0].replace(/\bdma\b/, "").trim();
-      return city.length >= 4 && geo.includes(city);
-    }) : [];
-    const score = categoryHits.length * 3 + Math.min(topicHits.length, 3) + Math.min(marketHits.length, 3) * 2;
-    if (score < 3) continue;
-    const reason = categoryHits.length > 0
-      ? `Same category: ${d.category}${marketHits.length ? `, covers ${marketHits.slice(0, 2).join(", ")}` : ""}`
-      : marketHits.length > 0
-        ? `Covers ${marketHits.slice(0, 3).join(", ")}`
-        : `Related topic: ${topicHits.slice(0, 3).join(", ")}`;
-    scored.push({ id: d.id, reason, score });
-  }
-  return scored.sort((a, b) => b.score - a.score).slice(0, max).map(({ id, reason }) => ({ id, reason }));
 }

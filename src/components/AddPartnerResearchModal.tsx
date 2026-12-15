@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, BarChart3, ChevronDown, Database, FileText, 
 import * as api from "../api/client";
 import { formatSpend } from "../research/partnerReinforcement";
 import { describeLeftOut } from "../research/partnerData";
+import { chartCaption } from "../research/partnerCharts";
 import { PartnerLogo } from "./PartnerLogo";
 import { PartnerResearchPicker } from "./PartnerResearchPicker";
 import { ResearchLibraryModal } from "./ResearchLibraryModal";
@@ -16,19 +17,24 @@ import { ResearchLibraryModal } from "./ResearchLibraryModal";
 interface Props {
   planId: string;
   advertiserName: string;
-  brief: { text: string; geography: string };
+  brief: React.ComponentProps<typeof PartnerResearchPicker>["brief"];
   /** The research the plan already uses, ticked to start with. */
   currentDatasetIds: string[];
+  /** The figures already pinned on the plan. */
+  currentPins: string[];
+  /** How many charts the plan already has. */
+  currentCharts: number;
   /** Saves pending edits, then returns the plan's revision. */
   getRevision: () => Promise<number>;
   onClose: () => void;
-  onApplied: (result: { plan: api.StoredPlan; stale: string[]; budgetChanges: number }) => void;
+  onApplied: (result: { plan: api.StoredPlan; stale: string[]; budgetChanges: number; missedPins?: string[] }) => void;
 }
 
-type Step = { kind: "choose" } | { kind: "preparing" } | { kind: "review"; preview: api.PartnerResearchPreview; datasetIds: string[] } | { kind: "saving"; preview: api.PartnerResearchPreview; datasetIds: string[] };
+type Step = { kind: "choose" } | { kind: "preparing" } | { kind: "review"; preview: api.PartnerResearchPreview; datasetIds: string[]; pinned: string[] } | { kind: "saving"; preview: api.PartnerResearchPreview; datasetIds: string[]; pinned: string[] };
 
-export function AddPartnerResearchModal({ planId, advertiserName, brief, currentDatasetIds, getRevision, onClose, onApplied }: Props) {
+export function AddPartnerResearchModal({ planId, advertiserName, brief, currentDatasetIds, currentPins, currentCharts, getRevision, onClose, onApplied }: Props) {
   const [selection, setSelection] = React.useState<string[] | null>(currentDatasetIds.length ? currentDatasetIds : null);
+  const [pinned, setPinned] = React.useState<string[]>(currentPins);
   const [defaults, setDefaults] = React.useState<string[]>([]);
   const [step, setStep] = React.useState<Step>({ kind: "choose" });
   const [error, setError] = React.useState<string | null>(null);
@@ -36,6 +42,7 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
   const [libraryVersion, setLibraryVersion] = React.useState(0);
   const [keptNarrative, setKeptNarrative] = React.useState<Set<string>>(new Set());
   const [keepCompetitive, setKeepCompetitive] = React.useState(true);
+  const [keptCharts, setKeptCharts] = React.useState<Set<string>>(new Set());
   const [keptProposals, setKeptProposals] = React.useState<Set<string>>(new Set());
 
   const chosen = selection ?? defaults;
@@ -45,11 +52,13 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
     setStep({ kind: "preparing" });
     try {
       const expectedRevision = await getRevision();
-      const preview = await api.previewPartnerResearch(planId, { expectedRevision, datasetIds: chosen });
+      const preview = await api.previewPartnerResearch(planId, { expectedRevision, datasetIds: chosen, pinned });
       setKeptNarrative(new Set(preview.narrative.map((c) => c.path)));
       setKeepCompetitive(Boolean(preview.competitive));
       setKeptProposals(new Set());
-      setStep({ kind: "review", preview, datasetIds: chosen });
+      // Charts are offered, not assumed: each one is new content the client will see.
+      setKeptCharts(new Set());
+      setStep({ kind: "review", preview, datasetIds: chosen, pinned });
     } catch (err: any) {
       setError(err?.message || "The partner research could not be prepared.");
       setStep({ kind: "choose" });
@@ -58,21 +67,23 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
 
   const apply = async () => {
     if (step.kind !== "review") return;
-    const { preview, datasetIds } = step;
+    const { preview, datasetIds, pinned: reviewedPins } = step;
     setError(null);
-    setStep({ kind: "saving", preview, datasetIds });
+    setStep({ kind: "saving", preview, datasetIds, pinned: reviewedPins });
     try {
       const result = await api.applyPartnerResearch(planId, {
         expectedRevision: preview.revision,
         datasetIds,
+        pinned: reviewedPins,
         narrative: preview.narrative.filter((c) => keptNarrative.has(c.path)),
         competitive: keepCompetitive ? preview.competitive : null,
+        charts: (preview.charts || []).filter((c) => keptCharts.has(c.id)),
         proposals: preview.proposals.filter((p) => keptProposals.has(p.id)),
       });
       onApplied(result);
     } catch (err: any) {
       setError(err?.status === 409 ? "The plan changed while this was being prepared. Prepare it again." : err?.message || "The research could not be added.");
-      setStep({ kind: "review", preview, datasetIds });
+      setStep({ kind: "review", preview, datasetIds, pinned: reviewedPins });
     }
   };
 
@@ -110,6 +121,9 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
               onManage={(id) => setLibraryTarget(id ?? null)}
               refreshKey={libraryVersion}
               brief={brief}
+              pinned={pinned}
+              onPinnedChange={setPinned}
+              planId={planId}
             />
           )}
 
@@ -128,6 +142,9 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
               onToggleNarrative={(path) => toggle(keptNarrative, path, setKeptNarrative)}
               keepCompetitive={keepCompetitive}
               onToggleCompetitive={() => setKeepCompetitive((v) => !v)}
+              keptCharts={keptCharts}
+              currentCharts={currentCharts}
+              onToggleChart={(id) => toggle(keptCharts, id, setKeptCharts)}
               keptProposals={keptProposals}
               onToggleProposal={(id) => toggle(keptProposals, id, setKeptProposals)}
             />
@@ -165,16 +182,19 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
   );
 }
 
-function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, onToggleCompetitive, keptProposals, onToggleProposal }: {
+function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, onToggleCompetitive, keptCharts, currentCharts, onToggleChart, keptProposals, onToggleProposal }: {
   preview: api.PartnerResearchPreview;
   keptNarrative: Set<string>;
   onToggleNarrative: (path: string) => void;
   keepCompetitive: boolean;
   onToggleCompetitive: () => void;
+  keptCharts: Set<string>;
+  currentCharts: number;
+  onToggleChart: (id: string) => void;
   keptProposals: Set<string>;
   onToggleProposal: (id: string) => void;
 }) {
-  const { evidence, narrative, competitive, proposals, errors, leftOut = [] } = preview;
+  const { evidence, narrative, competitive, proposals, errors, leftOut = [], charts = [] } = preview;
   const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
   return (
     <>
@@ -193,7 +213,7 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
             <div key={d.datasetId} className="mt-2">
               <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">Left out from {d.credit}</div>
               <ul className="mt-1 max-h-40 overflow-y-auto space-y-0.5 text-[11px] leading-snug text-slate-600">
-                {d.statements.map((s, i) => <li key={i}>{s}</li>)}
+                {d.figures.map((f) => <li key={f.id}>{f.statement}</li>)}
               </ul>
             </div>
           ))}
@@ -220,6 +240,29 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
             </span>
           </label>
         )}
+      </Section>
+
+      <Section
+        icon={<BarChart3 className="w-3.5 h-3.5" />}
+        title="Charts for the client"
+        note={errors.charts ? `Charts could not be prepared (${errors.charts}).`
+          : charts.length === 0 ? `None. No three figures here compare the same thing fairly.${currentCharts ? " The plan keeps the charts it has." : ""}`
+          : currentCharts ? `Tick the ones to add. They replace the ${currentCharts} chart${currentCharts === 1 ? "" : "s"} in the plan now; tick none to keep ${currentCharts === 1 ? "it" : "them"}.` : "Tick the ones to add. Every value is the partner's own figure."}
+      >
+        <ul className="space-y-1.5">
+          {charts.map((c) => (
+            <li key={c.id}>
+              <label className={`flex items-start gap-2 cursor-pointer rounded-xl border px-3 py-2.5 ${keptCharts.has(c.id) ? "border-indigo-200 bg-indigo-50/50" : "border-slate-200"}`}>
+                <input type="checkbox" checked={keptCharts.has(c.id)} onChange={() => onToggleChart(c.id)} className="mt-0.5 h-3.5 w-3.5 accent-indigo-600" />
+                <span className="min-w-0 text-xs text-slate-700">
+                  <span className="font-semibold">{c.title}</span> <span className="text-slate-400">{c.providerLabel}</span>
+                  <span className="block text-[11px] text-slate-500">{chartCaption(c)}</span>
+                  <span className="block mt-0.5 text-[11px] text-slate-600">{c.points.map((p) => `${p.label} ${p.display}`).join(" · ")}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
       </Section>
 
       <Section icon={<Scale className="w-3.5 h-3.5" />} title="Budget moves the data argues for" note={errors.proposals ? `Budget moves could not be considered (${errors.proposals}).` : proposals.length === 0 ? "None. The partner data supports the media mix as it is." : "Left unticked, the media mix stays as it is. A move you add is shown to the client with the figure behind it."}>

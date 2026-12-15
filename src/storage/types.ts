@@ -2,6 +2,7 @@ import type { PlanningSettings } from "../planning/settings";
 import type { CtvPublisherSetting } from "../planning/knowledge/ctvPublishers";
 import type { ScoutPrompt } from "../assistant/promptLibrary";
 import type { PeopleDirectory, PeopleRecord } from "../people/people";
+import type { Vertical } from "../research/datasetLabels";
 import {
   countFacts,
   toAdvertiserKey as toResearchAdvertiserKey,
@@ -51,6 +52,8 @@ export interface PlanSummary {
   geography?: string;
   campaignFocus?: string;
   url?: string;
+  /** The brief's verticals, for counting plans by vertical. Only on listings; the payload holds them. */
+  verticals?: string[];
   /** Secret share token for unauthenticated link-sharing. */
   shareToken?: string | null;
   /** Whether the plan is currently accessible via its shareToken. */
@@ -321,6 +324,12 @@ export interface ResearchDatasetInput {
   period: string;
   description: string;
   notes?: string;
+  periodEnd?: string;
+  audience?: ResearchDataset["audience"];
+  verticals?: string[];
+  tags?: string[];
+  labelsConfirmedAt?: string;
+  labelsConfirmedBy?: string;
   extraction: ResearchDataset["extraction"];
   files: ResearchFileRef[];
   facts: ResearchFact[];
@@ -361,8 +370,13 @@ export function buildResearchDatasetRecord(
     category: input.category,
     markets: input.markets,
     period: input.period,
+    ...(input.periodEnd ? { periodEnd: input.periodEnd } : {}),
     description: input.description,
     notes: input.notes ?? "",
+    ...(input.audience ? { audience: input.audience } : {}),
+    verticals: input.verticals ?? [],
+    tags: input.tags ?? [],
+    ...(input.labelsConfirmedAt ? { labelsConfirmedAt: input.labelsConfirmedAt, labelsConfirmedBy: input.labelsConfirmedBy } : {}),
     fileCount: input.files.length,
     fileHashes: input.files.map((f) => f.sha256),
     factCounts: countFacts(input.facts),
@@ -384,6 +398,14 @@ export function buildResearchDatasetRecord(
 export interface PartnerProvidersRecord {
   revision: number;
   overrides: PartnerProviderOverride[];
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/** The verticals research and briefs are labelled with (src/research/datasetLabels.ts). */
+export interface ResearchVerticalsRecord {
+  revision: number;
+  verticals: Vertical[];
   updatedAt: string;
   updatedBy: string;
 }
@@ -597,6 +619,10 @@ export interface StorageAdapter {
   getPartnerProviders(): Promise<PartnerProvidersRecord | null>;
   /** Throws RevisionConflictError if expectedRevision (0 for a first save) is stale. */
   savePartnerProviders(overrides: PartnerProviderOverride[], actor: string, expectedRevision: number): Promise<PartnerProvidersRecord>;
+  /** Null until an admin first edits the list; the built-in list applies until then. */
+  getResearchVerticals(): Promise<ResearchVerticalsRecord | null>;
+  /** Throws RevisionConflictError if expectedRevision (0 for a first save) is stale. */
+  saveResearchVerticals(verticals: Vertical[], actor: string, expectedRevision: number): Promise<ResearchVerticalsRecord>;
 
   /** Throws (from the driver) if an event with this id already exists, so backfills cannot double up. */
   recordUsageEvent(event: UsageEvent): Promise<void>;

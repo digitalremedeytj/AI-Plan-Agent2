@@ -13,23 +13,27 @@ export interface PartnerBrief {
   geography: string;
 }
 
-/** Words that say nothing about a topic. Shared with the library's suggestions. */
-export const TOPIC_STOP_WORDS = new Set("about after also among and audience based brand campaign data from have home into more most other over plan report research spend than that their there these this those through with your across market markets general total insights".split(" "));
+/** Words that say nothing about a topic. */
+const TOPIC_STOP_WORDS = new Set("about after also among and audience based brand campaign data from have home into more most other over plan report research spend than that their there these this those through with your across market markets general total insights".split(" "));
 const SHORT_STOP_WORDS = new Set("the for are our who how all any can has its not was were will www com http https united states national".split(" "));
 
 // "providers" and "provider" are the same topic.
 const stem = (word: string) => (word.length > 4 && word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
 
-function topicWords(text: string): Set<string> {
+/** The subject words of a text. Also used to match library datasets to a brief (datasetLabels.ts). */
+export function topicWords(text: string): Set<string> {
   const words = String(text ?? "").toLowerCase().match(/[a-z][a-z0-9]{2,}/g) ?? [];
   return new Set(words.filter((w) => !TOPIC_STOP_WORDS.has(w) && !SHORT_STOP_WORDS.has(w)).map(stem));
 }
 
 /** "Albany - Schenectady - Troy DMA" -> "albany": the name a brief's geography would use too. */
-const placeName = (geography: string) => geography.toLowerCase().split(/[,/-]/)[0].replace(/\bdma\b/, "").trim();
+export const placeName = (geography: string) => geography.toLowerCase().split(/[,/-]/)[0].replace(/\bdma\b/, "").trim();
 
 // How people watch, listen and browse matters to every media plan, though a brief rarely says so.
 const MEDIA_WORDS = [...topicWords("tv ctv television streaming stream cable avod video audio podcast radio spotify youtube netflix hulu social facebook instagram tiktok device smartphone tablet desktop mobile app browser news gaming display digital")];
+
+/** "United States" names no market in particular, so sharing it is not a match. */
+export const isNationalPlace = (place: string) => /^(united states|u\.?s\.?a?\.?|national|nationwide|usa)$/.test(place);
 
 const MARKET_WEIGHT = 2;
 // Each figure already taken from a place makes the next from it slightly less useful, so equally

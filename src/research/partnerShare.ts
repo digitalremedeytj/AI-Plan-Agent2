@@ -1,0 +1,46 @@
+// What a share link may carry. The page never shows these, but the response did, and anyone with the
+// link can read a response: the research text holds every licensed figure the model was given, cited
+// or not, and the internal notices are written for planners. Pure, so it is tested without a server.
+
+import { COMPETITIVE_SECTION, DATA_PARTNERS_SECTION } from "./partnerSections";
+import { clientCharts } from "./partnerCharts";
+import { figureUse } from "./citedFigures";
+import type { PartnerEvidence } from "./partnerData";
+
+const INTERNAL_FIELDS = ["researchSnapshot", "generationAlerts", "generationLog", "auditResult"] as const;
+
+/**
+ * The profile as a client may receive it. Returns a copy; the saved plan is untouched. Run it last,
+ * on the profile with everything else hidden already removed: the figures sent are the ones that
+ * profile cites, and a figure the client is not shown is licensed data they should not get.
+ */
+export function withoutInternalResearch<T extends Record<string, any>>(profile: T): T {
+  const next: Record<string, any> = { ...profile };
+  for (const field of INTERNAL_FIELDS) delete next[field];
+  const evidence = profile.partnerEvidence as PartnerEvidence | undefined;
+  if (evidence) {
+    const hidden = new Set<string>(Array.isArray(profile.hiddenSections) ? profile.hiddenSections : []);
+    const { competitive, charts: _charts, pinned: _pinned, ...given } = evidence;
+    const charts = clientCharts(profile);
+    const use = figureUse(profile);
+    const rest: PartnerEvidence = use
+      ? { ...given, figures: use.cited.map((c) => c.figure), factCount: use.cited.length, datasets: given.datasets.map((d) => ({ ...d, factCount: use.byDataset[d.id] ?? 0 })) }
+      : given;
+    next.partnerEvidence = {
+      ...(hidden.has(DATA_PARTNERS_SECTION) ? creditsOnly(rest) : rest),
+      ...(competitive && !hidden.has(COMPETITIVE_SECTION) ? { competitive } : {}),
+      ...(charts.length ? { charts } : {}),
+    };
+  }
+  return next as T;
+}
+
+/** With the panel hidden, charts still credit their partner, which needs only names and logos. */
+function creditsOnly(evidence: PartnerEvidence): PartnerEvidence {
+  return {
+    capturedAt: evidence.capturedAt,
+    providers: evidence.providers,
+    datasets: evidence.datasets.map((d) => ({ id: d.id, provider: d.provider, providerLabel: d.providerLabel, description: "", markets: [], period: "", factCount: 0 })),
+    factCount: 0,
+  };
+}

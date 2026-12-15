@@ -1,12 +1,13 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Database, FileText, Loader2, Pencil, Search, Trash2, Upload, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, FileText, Grid3x3, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Upload, X, XCircle } from "lucide-react";
 import * as api from "../api/client";
 import {
   FACT_MEASURES,
   FACT_MEASURE_LABELS,
   PARTNER_PROVIDERS,
   RESEARCH_ACCEPT,
+  MAX_FACTS_PER_DATASET,
   MAX_RESEARCH_FILES,
   isResearchFileType,
   providerById,
@@ -16,7 +17,25 @@ import {
   type ResearchDatasetSummary,
   type ResearchFact,
 } from "../research/partnerData";
+import {
+  DEFAULT_VERTICALS,
+  NO_FILTER,
+  filterLibrary,
+  filterOptions,
+  labelProblem,
+  needsLabels,
+  tagsInUse,
+  type LibraryFilter,
+  type Vertical,
+} from "../research/datasetLabels";
+import { isPeriodEnd, monthLabel, parsePeriodEnd } from "../research/libraryHealth";
+import { approveClear, figureWarnings } from "../research/factReview";
+import { DatasetLabelFields, LabelSummary } from "./DatasetLabelFields";
+import { CoveragePanel } from "./CoveragePanel";
+import { FreshnessBadge } from "./FreshnessBadge";
+import { FigureSourcePanel } from "./FigureSourcePanel";
 import { PartnerLogo } from "./PartnerLogo";
+import { SuggestLabelsPanel } from "./SuggestLabelsPanel";
 
 // The partner research library: upload GWI, Resonate, MediaRadar, Statista and Census files, then
 // approve the figures read from them. Only approved figures reach a plan, and the client sees them
@@ -43,7 +62,9 @@ const STATUS_STYLES: Record<FactStatus, string> = {
 export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialDatasetId, onChanged }: Props) {
   const [providers, setProviders] = React.useState<PartnerProvider[]>(PARTNER_PROVIDERS);
   const [datasets, setDatasets] = React.useState<ResearchDatasetSummary[] | null>(null);
-  const [query, setQuery] = React.useState("");
+  const [filter, setFilter] = React.useState<LibraryFilter>(NO_FILTER);
+  const [verticals, setVerticals] = React.useState<Vertical[]>(DEFAULT_VERTICALS);
+  const [view, setView] = React.useState<"review" | "labels" | "coverage">("review");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -60,14 +81,23 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
     if (!isOpen) return;
     setError(null);
     setSelectedId(initialDatasetId ?? null);
+    setView("review");
     void reload();
+    api.getResearchVerticals().then((r) => setVerticals(r.verticals)).catch(() => {});
     api.getPartnerProviders().then((r) => setProviders(r.providers)).catch(() => {});
   }, [isOpen, initialDatasetId, reload]);
 
   if (!isOpen) return null;
 
-  const q = query.trim().toLowerCase();
-  const visible = (datasets || []).filter((d) => !q || `${d.title} ${d.advertiserName} ${d.providerLabel} ${providerById(d.provider).name} ${d.markets.join(" ")} ${d.category}`.toLowerCase().includes(q));
+  const all = datasets || [];
+  const visible = filterLibrary(all, filter, verticals);
+  const options = filterOptions(all, filter, verticals);
+  const knownTags = tagsInUse(all);
+  const unlabeled = all.filter(needsLabels).length;
+  const filtersOn = Object.entries(filter).some(([key, value]) => key !== "query" && value);
+  const filterFields = [
+    ["vertical", "All verticals"], ["tag", "All tags"], ["audience", "Anyone's"], ["provider", "All partners"], ["market", "All markets"], ["status", "Any status"],
+  ] as const;
 
   // Portalled to the body: opened from the brief sidebar, it would otherwise sit in the sidebar's
   // stacking context, where no z-index lifts it above the app's sticky header.
@@ -84,9 +114,16 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
               <p className="text-xs text-slate-500">Upload partner data, approve the figures, and they back the plan with the partner's name on them.</p>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer" aria-label="Close">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {all.length > 0 && (
+              <button type="button" onClick={() => setView(view === "coverage" ? "review" : "coverage")} aria-pressed={view === "coverage"} className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg border cursor-pointer ${view === "coverage" ? "bg-indigo-600 border-indigo-600 text-white" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                <Grid3x3 className="w-3.5 h-3.5" /> Coverage
+              </button>
+            )}
+            <button type="button" onClick={onClose} className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer" aria-label="Close">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[380px_1fr]">
@@ -96,6 +133,7 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
               advertiserName={advertiserName}
               onUploaded={(dataset) => {
                 void reload();
+                setView("review");
                 setSelectedId(dataset.id);
                 onChanged();
               }}
@@ -104,25 +142,44 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search by partner, advertiser, market…"
+                  value={filter.query}
+                  onChange={(e) => setFilter({ ...filter, query: e.target.value })}
+                  placeholder="Search by title, partner, advertiser, tag…"
                   className="w-full text-xs pl-8 pr-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-indigo-500"
                 />
+              </div>
+              {all.length > 0 && (
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {filterFields.map(([key, label]) => (
+                    <select key={key} value={filter[key]} onChange={(e) => setFilter({ ...filter, [key]: e.target.value } as LibraryFilter)} aria-label={`Filter: ${label}`} className={`min-w-0 text-[11px] px-1.5 py-1 border rounded-md bg-white cursor-pointer ${filter[key] ? "border-indigo-400 text-indigo-700 font-semibold" : "border-slate-200 text-slate-600"}`}>
+                      <option value="">{label}</option>
+                      {options[key].map((o) => <option key={o.value} value={o.value}>{key === "provider" ? providerById(o.value, providers).name : o.label} ({o.count})</option>)}
+                    </select>
+                  ))}
+                </div>
+              )}
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-400">{visible.length === all.length ? `${all.length} upload${all.length === 1 ? "" : "s"}` : `${visible.length} of ${all.length} uploads`}</span>
+                {filtersOn && <button type="button" onClick={() => setFilter({ ...NO_FILTER, query: filter.query })} className="font-semibold text-slate-500 hover:text-slate-800 cursor-pointer">Clear filters</button>}
+                {unlabeled > 0 && (
+                  <button type="button" onClick={() => setView("labels")} className="inline-flex items-center gap-1 font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer">
+                    <Sparkles className="w-3 h-3" /> Suggest labels ({unlabeled})
+                  </button>
+                )}
               </div>
             </div>
             <div className="flex-1 overflow-y-auto px-2 pb-3">
               {datasets === null ? (
                 <div className="p-4 flex items-center gap-2 text-xs text-slate-400"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading the library…</div>
               ) : visible.length === 0 ? (
-                <p className="p-4 text-xs text-slate-500">{datasets.length === 0 ? "Nothing in the library yet. Upload a partner's export above." : "Nothing matches that search."}</p>
+                <p className="p-4 text-xs text-slate-500">{datasets.length === 0 ? "Nothing in the library yet. Upload a partner's export above." : "Nothing matches those filters."}</p>
               ) : (
                 visible.map((d) => (
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => setSelectedId(d.id)}
-                    className={`w-full text-left rounded-xl px-3 py-2.5 mb-1 border transition-colors cursor-pointer ${selectedId === d.id ? "border-indigo-200 bg-indigo-50/60" : "border-transparent hover:bg-slate-50"}`}
+                    onClick={() => { setSelectedId(d.id); setView("review"); }}
+                    className={`w-full text-left rounded-xl px-3 py-2.5 mb-1 border transition-colors cursor-pointer ${selectedId === d.id && view === "review" ? "border-indigo-200 bg-indigo-50/60" : "border-transparent hover:bg-slate-50"}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <PartnerLogo provider={providerById(d.provider, providers)} size="sm" />
@@ -133,6 +190,8 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
                       {d.advertiserName ? `For ${d.advertiserName}` : "General research"}
                       {d.markets.length ? ` · ${d.markets.slice(0, 3).join(", ")}${d.markets.length > 3 ? "…" : ""}` : ""}
                     </div>
+                    <LabelSummary dataset={d} verticals={verticals} />
+                    <div className="mt-1 empty:hidden"><FreshnessBadge dataset={d} /></div>
                     <FactCounts counts={d.factCounts} failed={d.extraction.status === "failed"} />
                   </button>
                 ))
@@ -142,11 +201,35 @@ export function ResearchLibraryModal({ isOpen, onClose, advertiserName, initialD
 
           <div className="min-h-0 overflow-y-auto">
             {error && <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>}
-            {selectedId ? (
+            {view === "coverage" ? (
+              <CoveragePanel
+                datasets={all}
+                verticals={verticals}
+                onOpen={(id, vertical) => {
+                  setFilter({ ...NO_FILTER, vertical });
+                  setSelectedId(id);
+                  setView("review");
+                }}
+                onClose={() => setView("review")}
+              />
+            ) : view === "labels" ? (
+              <SuggestLabelsPanel
+                datasets={all}
+                verticals={verticals}
+                knownTags={knownTags}
+                onSaved={() => {
+                  void reload();
+                  onChanged();
+                }}
+                onClose={() => setView("review")}
+              />
+            ) : selectedId ? (
               <DatasetReview
                 key={selectedId}
                 id={selectedId}
                 providers={providers}
+                verticals={verticals}
+                knownTags={knownTags}
                 onSaved={() => {
                   void reload();
                   onChanged();
@@ -274,13 +357,41 @@ function UploadCard({ providers, advertiserName, onUploaded }: { providers: Part
   );
 }
 
-type Filter = "all" | FactStatus;
+type Filter = "all" | "marked" | FactStatus;
 
-function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; providers: PartnerProvider[]; onSaved: () => void; onRemoved: () => void }) {
+/**
+ * A month field that can be typed into. Half-typed, it reports "" or the year 0202, and writing the
+ * stored value back at that moment would undo the typing, so it is only synced while not in use.
+ */
+function MonthInput({ value, onChange, className }: { value: string; onChange: (month: string) => void; className: string }) {
+  const input = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => {
+    if (input.current && input.current !== document.activeElement) input.current.value = value;
+  }, [value]);
+  return (
+    <input
+      ref={input}
+      type="month"
+      defaultValue={value}
+      onChange={(e) => { if (isPeriodEnd(e.target.value)) onChange(e.target.value); }}
+      onBlur={(e) => { if (!e.target.value) onChange(""); e.target.value = isPeriodEnd(e.target.value) ? e.target.value : value; }}
+      className={className}
+    />
+  );
+}
+
+function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved }: { id: string; providers: PartnerProvider[]; verticals: Vertical[]; knownTags: string[]; onSaved: () => void; onRemoved: () => void }) {
   const [saved, setSaved] = React.useState<ResearchDataset | null>(null);
   const [draft, setDraft] = React.useState<ResearchDataset | null>(null);
   const [filter, setFilter] = React.useState<Filter>("all");
   const [editing, setEditing] = React.useState<string | null>(null);
+  /** The figure whose source is open. */
+  const [selected, setSelected] = React.useState<string | null>(null);
+  /** Figures whose number is not in their spreadsheet. Null until checked. */
+  const [notInSource, setNotInSource] = React.useState<Set<string> | null>(null);
+  const [checkProblem, setCheckProblem] = React.useState<string | null>(null);
+  const [rereading, setRereading] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -297,22 +408,116 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
 
   React.useEffect(() => { void load(); }, [load]);
 
+  const savedRevision = saved?.revision;
+  React.useEffect(() => {
+    if (savedRevision === undefined) return;
+    let cancelled = false;
+    api.checkResearchFigures(id)
+      .then((r) => {
+        if (cancelled) return;
+        setNotInSource(new Set(r.notInSource));
+        setCheckProblem(r.unreadable.length > 0 ? `The figures could not be checked against ${r.unreadable.join(", ")}.` : null);
+      })
+      .catch(() => { if (!cancelled) { setNotInSource(new Set()); setCheckProblem("The figures could not be checked against their spreadsheets."); } });
+    return () => { cancelled = true; };
+  }, [id, savedRevision]);
+
+  // Doubtful figures first. Ordered by the saved review, so a figure does not jump as it is decided;
+  // the upload's period and markets are the draft's, since filling one in can settle every figure.
+  const [draftPeriod, draftMarkets] = [draft?.period, draft?.markets];
+  const rank = React.useMemo(() => {
+    const marked = saved ? figureWarnings({ ...saved, period: draftPeriod ?? "", markets: draftMarkets ?? [] }, notInSource ?? undefined) : new Map();
+    return new Map((saved?.facts ?? []).map((f, i) => [f.id, marked.has(f.id) ? i - 1e6 : i]));
+  }, [saved, notInSource, draftPeriod, draftMarkets]);
+
+  const onKey = React.useRef<(e: KeyboardEvent) => void>(() => {});
+  React.useEffect(() => {
+    const listen = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener("keydown", listen);
+    return () => window.removeEventListener("keydown", listen);
+  }, []);
+
   if (error && !draft) return <div className="m-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>;
   if (!draft || !saved) return <div className="p-6 flex items-center gap-2 text-xs text-slate-400"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading…</div>;
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const labelIssue = labelProblem(draft);
+  const readEnd = parsePeriodEnd(draft.period);
+  // Complete labels nobody has confirmed are worth a save on their own: it confirms them.
+  const edited = JSON.stringify(draft) !== JSON.stringify(saved);
+  const dirty = edited || (needsLabels(saved) && !labelIssue);
   const set = (patch: Partial<ResearchDataset>) => setDraft({ ...draft, ...patch });
   const setFact = (factId: string, patch: Partial<ResearchFact>) => setDraft({ ...draft, facts: draft.facts.map((f) => (f.id === factId ? { ...f, ...patch } : f)) });
-  const counts = { all: draft.facts.length, pending: 0, approved: 0, rejected: 0 } as Record<Filter, number>;
+  // A corrected figure is the reviewer's own; it is checked again once saved.
+  const unchanged = new Set(saved.facts.filter((f) => draft.facts.some((d) => d.id === f.id && d.figure === f.figure)).map((f) => f.id));
+  const warnings = figureWarnings(draft, new Set([...(notInSource ?? [])].filter((x) => unchanged.has(x))));
+  const counts = { all: draft.facts.length, marked: warnings.size, pending: 0, approved: 0, rejected: 0 } as Record<Filter, number>;
   for (const f of draft.facts) counts[f.status]++;
-  const shown = draft.facts.filter((f) => filter === "all" || f.status === filter);
+  const shown = draft.facts
+    .filter((f) => filter === "all" || (filter === "marked" ? warnings.has(f.id) : f.status === filter))
+    .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+  const clear = counts.pending - warnings.size;
+  const selectedFact = draft.facts.find((f) => f.id === selected);
+
+  const select = (factId: string | null) => {
+    // The first one opened goes to the top, where its source has the whole height beside it.
+    const block = selected ? "nearest" : "start";
+    setSelected(factId);
+    if (factId) requestAnimationFrame(() => document.getElementById(`figure-${factId}`)?.scrollIntoView({ block }));
+  };
+  const decide = (fact: ResearchFact, status: FactStatus) => {
+    setFact(fact.id, { status });
+    // Reviewing with the source open moves straight on to the next figure.
+    if (selected === fact.id && status !== "pending") {
+      const next = shown[shown.findIndex((f) => f.id === fact.id) + 1];
+      if (next) select(next.id);
+    }
+  };
+
+  onKey.current = (e) => {
+    const target = e.target as HTMLElement;
+    if (!selectedFact || editing || busy || e.metaKey || e.ctrlKey || e.altKey || target.closest?.("input, textarea, select, [contenteditable], [data-source-panel]")) return;
+    const index = shown.findIndex((f) => f.id === selected);
+    const key = e.key.toLowerCase();
+    if (key === "arrowdown" || key === "arrowup") {
+      const next = shown[index + (key === "arrowdown" ? 1 : -1)];
+      if (next) select(next.id);
+    } else if (key === "a") decide(selectedFact, "approved");
+    else if (key === "r") decide(selectedFact, "rejected");
+    else if (key === "e") setEditing(selectedFact.id);
+    else return;
+    e.preventDefault();
+  };
+
+  const reread = async () => {
+    setRereading(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const r = await api.rereadResearch(draft.id);
+      setSaved(r.dataset);
+      setDraft(r.dataset);
+      setNotice(`${r.added > 0 ? `${r.added} new figure${r.added === 1 ? "" : "s"} to review.` : "No new figures were found."}${r.overLimit > 0 ? ` ${r.overLimit} more did not fit: an upload holds ${MAX_FACTS_PER_DATASET}.` : ""}`);
+      if (r.added > 0) setFilter("pending");
+      onSaved();
+    } catch (err: any) {
+      setError(err?.message || "The files could not be read again.");
+    } finally {
+      setRereading(false);
+    }
+  };
+  const rereadButton = (
+    <button type="button" onClick={reread} disabled={rereading || busy || edited || draft.facts.length >= MAX_FACTS_PER_DATASET} title={edited ? "Save your review first." : draft.facts.length >= MAX_FACTS_PER_DATASET ? `This upload already holds the most figures it can (${MAX_FACTS_PER_DATASET}).` : "Looks for figures the first reading missed. Nothing you reviewed changes."} className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 border border-slate-200 bg-white rounded-md px-2 py-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+      <RefreshCw className={`w-3 h-3 ${rereading ? "animate-spin" : ""}`} /> {rereading ? "Reading…" : "Read again"}
+    </button>
+  );
 
   const save = async () => {
     setBusy(true);
     try {
       const next = await api.updateResearchDataset(draft.id, saved.revision, {
         title: draft.title, provider: draft.provider, providerLabel: draft.providerLabel, advertiserName: draft.advertiserName,
-        category: draft.category, markets: draft.markets, period: draft.period, description: draft.description, notes: draft.notes, facts: draft.facts,
+        category: draft.category, markets: draft.markets, period: draft.period, periodEnd: draft.periodEnd ?? "", description: draft.description, notes: draft.notes, facts: draft.facts,
+        audience: draft.audience, verticals: draft.verticals ?? [], tags: draft.tags ?? [], confirmLabels: !labelIssue,
       });
       setSaved(next);
       setDraft(next);
@@ -369,9 +574,24 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
       {draft.extraction.status === "failed" && (
         <div className="mx-5 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 flex items-start gap-2">
           <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-          <span>The files are saved but could not be read ({draft.extraction.error || "unknown error"}). Remove this upload and try again, or upload the original export instead of a scan.</span>
+          <span className="flex-1">The files are saved but could not be read ({draft.extraction.error || "unknown error"}). Read them again, or upload the original export instead of a scan.</span>
+          {rereadButton}
         </div>
       )}
+      {(rereading || notice) && (
+        <div className="mx-5 mt-3 rounded-lg border border-indigo-100 bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+          {rereading ? "Reading the files again. This takes a few minutes, and it carries on if you close this." : notice}
+        </div>
+      )}
+
+      <div className={`px-5 py-4 border-b ${needsLabels(saved) ? "bg-amber-50/40 border-amber-100" : "border-slate-100"}`}>
+        {needsLabels(saved) && (
+          <p className="mb-2.5 text-[11px] text-amber-800">
+            {labelIssue ? `These labels aren't finished: ${labelIssue} Until then this is never suggested for another brief.` : "Check these labels. Saving confirms them."}
+          </p>
+        )}
+        <DatasetLabelFields value={draft} advertiserName={draft.advertiserName} onChange={(labels) => set({ audience: labels.audience, verticals: labels.verticals, tags: labels.tags })} verticals={verticals} knownTags={knownTags} />
+      </div>
 
       <div className="px-5 py-4 grid grid-cols-1 md:grid-cols-3 gap-3 border-b border-slate-100">
         <label className={labelCls}>Partner
@@ -388,12 +608,26 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
         <label className={labelCls}>Internal title
           <input value={draft.title} onChange={(e) => set({ title: e.target.value })} className={`${field} normal-case tracking-normal font-normal`} />
         </label>
+        <label className={labelCls}>Topic
+          <input value={draft.category} onChange={(e) => set({ category: e.target.value })} placeholder="e.g. Home internet / fiber" className={`${field} normal-case tracking-normal font-normal`} />
+        </label>
         <label className={labelCls}>Markets
           <input value={draft.markets.join(", ")} onChange={(e) => set({ markets: e.target.value.split(",").map((m) => m.trim()).filter(Boolean) })} className={`${field} normal-case tracking-normal font-normal`} />
         </label>
         <label className={labelCls}>Period
           <input value={draft.period} onChange={(e) => set({ period: e.target.value })} className={`${field} normal-case tracking-normal font-normal`} />
         </label>
+        <div>
+          <label className={`${labelCls} block`}>Data ends
+            <MonthInput value={draft.periodEnd ?? readEnd ?? ""} onChange={(month) => set({ periodEnd: month && month !== readEnd ? month : undefined })} className={`${field} normal-case tracking-normal font-normal`} />
+          </label>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            <FreshnessBadge dataset={draft} />
+            {draft.periodEnd && draft.periodEnd !== readEnd
+              ? <button type="button" onClick={() => set({ periodEnd: undefined })} className="font-semibold text-indigo-700 hover:underline cursor-pointer">{readEnd ? `Use ${monthLabel(readEnd)} from the period` : "Clear"}</button>
+              : readEnd ? "Read from the period" : null}
+          </div>
+        </div>
         <label className={`${labelCls} md:col-span-3`}>What it measures (shown to clients, never names whom it was prepared for)
           <input value={draft.description} onChange={(e) => set({ description: e.target.value })} className={`${field} normal-case tracking-normal font-normal`} />
         </label>
@@ -406,28 +640,51 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
               <FileText className="w-3 h-3" /> {f.fileName}{f.role === "summary" ? " (write-up)" : ""}
             </button>
           ))}
+          {draft.extraction.status !== "failed" && rereadButton}
         </div>
       </div>
 
       <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
-          {(["all", "pending", "approved", "rejected"] as Filter[]).map((f) => (
+          {(["all", "marked", "pending", "approved", "rejected"] as Filter[]).filter((f) => f !== "marked" || counts.marked > 0 || filter === "marked").map((f) => (
             <button key={f} type="button" onClick={() => setFilter(f)} className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg cursor-pointer ${filter === f ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
-              {f === "all" ? "All" : f === "pending" ? "To review" : f[0].toUpperCase() + f.slice(1)} ({counts[f]})
+              {f === "all" ? "All" : f === "marked" ? "Look closely" : f === "pending" ? "To review" : f[0].toUpperCase() + f.slice(1)} ({counts[f]})
             </button>
           ))}
         </div>
         {counts.pending > 0 && (
-          <button type="button" onClick={() => setDraft({ ...draft, facts: draft.facts.map((f) => (f.status === "pending" ? { ...f, status: "approved" } : f)) })} className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg cursor-pointer">
-            <CheckCircle2 className="w-3.5 h-3.5" /> Approve all {counts.pending} to review
+          <button
+            type="button"
+            onClick={() => setDraft({ ...draft, facts: approveClear(draft.facts, warnings) })}
+            disabled={notInSource === null || clear === 0}
+            title={notInSource === null ? "Checking the figures against their spreadsheets…" : clear === 0 ? "Every figure left to review needs a closer look." : undefined}
+            className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {notInSource === null ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+            {clear > 0 ? `Approve all ${clear} clear figure${clear === 1 ? "" : "s"}` : "No clear figures to approve"}
           </button>
         )}
+        <p className="w-full text-[11px] text-slate-400">
+          {checkProblem && counts.pending > 0 && <span className="text-amber-700">{checkProblem} </span>}
+          {selectedFact ? <>Keys: <b>A</b> approve · <b>R</b> reject · <b>E</b> edit · <b>↑ ↓</b> move</> : "Click a figure to see it in the partner's file."}
+        </p>
       </div>
 
-      <ul className="px-5 pb-6 space-y-2">
+      <div className={`px-5 pb-6 ${selectedFact ? "grid grid-cols-1 lg:grid-cols-2 gap-3 items-start" : ""}`}>
+      {selectedFact && (
+        <div className="h-[50vh] lg:h-[calc(90vh-150px)] lg:sticky lg:top-[68px] lg:order-2">
+          <FigureSourcePanel dataset={saved} fact={selectedFact} onClose={() => setSelected(null)} />
+        </div>
+      )}
+      <ul className="space-y-2 min-w-0">
         {shown.length === 0 && <li className="text-xs text-slate-500 py-6 text-center">No figures here.</li>}
         {shown.map((fact) => (
-          <li key={fact.id} className={`rounded-xl border px-3 py-2.5 ${fact.status === "rejected" ? "border-slate-100 bg-slate-50/60 opacity-70" : "border-slate-200 bg-white"}`}>
+          <li
+            key={fact.id}
+            id={`figure-${fact.id}`}
+            onClick={(e) => { if (!(e.target as HTMLElement).closest("button, input, textarea, select")) select(fact.id); }}
+            className={`scroll-mt-20 scroll-mb-4 rounded-xl border px-3 py-2.5 cursor-pointer ${fact.status === "rejected" ? "bg-slate-50/60 opacity-70" : "bg-white"} ${selected === fact.id ? "border-indigo-400 ring-1 ring-indigo-400" : fact.status === "rejected" ? "border-slate-100" : "border-slate-200 hover:border-slate-300"}`}
+          >
             {editing === fact.id ? (
               <div className="space-y-2">
                 <textarea value={fact.statement} onChange={(e) => setFact(fact.id, { statement: e.target.value })} rows={2} className={field} />
@@ -443,9 +700,15 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
                 <button type="button" onClick={() => setEditing(null)} className="text-[11px] font-bold text-indigo-700 cursor-pointer">Done editing</button>
               </div>
             ) : (
-              <div className="flex items-start justify-between gap-3">
+              <div className={selectedFact ? "space-y-2" : "flex items-start justify-between gap-3"}>
                 <div className="min-w-0">
                   <p className="text-xs text-slate-800 leading-snug">{fact.statement}</p>
+                  {warnings.has(fact.id) && (
+                    <p className="mt-1 flex items-start gap-1 text-[11px] text-amber-800">
+                      <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />
+                      <span><b>Look closely.</b> {warnings.get(fact.id)!.join(". ")}.</span>
+                    </p>
+                  )}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
                     {fact.figure && <span className="font-mono font-bold text-slate-700">{fact.figure}</span>}
                     <span className="px-1.5 py-0.5 rounded bg-slate-100">{FACT_MEASURE_LABELS[fact.measure]}</span>
@@ -460,10 +723,10 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button type="button" onClick={() => setEditing(fact.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer" aria-label="Edit figure"><Pencil className="w-3.5 h-3.5" /></button>
-                  <button type="button" onClick={() => setFact(fact.id, { status: fact.status === "approved" ? "pending" : "approved" })} className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${fact.status === "approved" ? STATUS_STYLES.approved : "border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"}`}>
+                  <button type="button" onClick={() => decide(fact, fact.status === "approved" ? "pending" : "approved")} className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${fact.status === "approved" ? STATUS_STYLES.approved : "border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"}`}>
                     <CheckCircle2 className="w-3.5 h-3.5" /> {fact.status === "approved" ? "Approved" : "Approve"}
                   </button>
-                  <button type="button" onClick={() => setFact(fact.id, { status: fact.status === "rejected" ? "pending" : "rejected" })} className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${fact.status === "rejected" ? STATUS_STYLES.rejected : "border-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700"}`}>
+                  <button type="button" onClick={() => decide(fact, fact.status === "rejected" ? "pending" : "rejected")} className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${fact.status === "rejected" ? STATUS_STYLES.rejected : "border-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700"}`}>
                     <XCircle className="w-3.5 h-3.5" /> {fact.status === "rejected" ? "Rejected" : "Reject"}
                   </button>
                 </div>
@@ -472,6 +735,7 @@ function DatasetReview({ id, providers, onSaved, onRemoved }: { id: string; prov
           </li>
         ))}
       </ul>
+      </div>
     </div>
   );
 }

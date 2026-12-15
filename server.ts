@@ -120,6 +120,7 @@ import {
   applyDatasetEdit,
   buildPartnerDossier,
   condensePartnerDossier,
+  creditFor,
   describeLeftOut,
   extractionInstructions,
   fileRoleOf,
@@ -128,8 +129,10 @@ import {
   isResearchFileType,
   normalizeExtraction,
   resolveProviders,
+  MAX_FACTS_PER_DATASET,
   MAX_RESEARCH_FILES,
-  PARTNER_DATA_RULES,
+  normalizePins,
+  partnerRulesFor,
   PARTNER_DOSSIER_LABEL,
   type PartnerEvidence,
   type PartnerProvider,
@@ -157,6 +160,30 @@ import {
   type CompetitiveLandscape,
   type PartnerAllocationChange,
 } from "./src/research/partnerReinforcement";
+import {
+  DEFAULT_VERTICALS,
+  MAX_BRIEF_VERTICALS,
+  briefLabelPrompt,
+  briefLabelSchema,
+  isSubjectTag,
+  labelSuggestionPrompt,
+  labelSuggestionSchema,
+  needsLabels,
+  normalizeBriefLabels,
+  normalizeLabelSuggestions,
+  normalizeLabels,
+  normalizeTags,
+  normalizeVerticalIds,
+  normalizeVerticalList,
+  tagsInUse,
+  type Vertical,
+} from "./src/research/datasetLabels";
+import { figuresNotInSource, fillDetails, isSpreadsheet, isTextDocument, mergeReread, viewSource, type SourceSheet } from "./src/research/factReview";
+import { plansByVertical } from "./src/research/libraryHealth";
+import { cachedSourceSheets } from "./src/server/researchSource";
+import { withoutInternalResearch } from "./src/research/partnerShare";
+import { CHARTS_SYSTEM_INSTRUCTION, chartsInput, chartsSchema, normalizeCharts, refreshCharts, verifyCharts, withChartFigures, type PartnerChart } from "./src/research/partnerCharts";
+import { figureUse, missedPinNotice } from "./src/research/citedFigures";
 import type { PartnerBrief } from "./src/research/factRelevance";
 import { createResearchFileStore, type ResearchFileStore } from "./src/storage/researchFileStore";
 import { SCOUT_SYSTEM_INSTRUCTION, buildPlanContext, buildScoutInput, normalizeScoutResponse, sanitizeTurns, scoutResponseSchema } from "./src/assistant/scoutChat";
@@ -378,6 +405,10 @@ const PERFORMANCE_QUESTION = /\b(perform|past|previous|last|prior|historic|campa
 const TIMEOUT_SUMMARIZE_INSIGHTS_MS = 30000;
 // A few sentences for publishers or segments a planner added. The card simply stays without one on a stall.
 const TIMEOUT_PUBLISHER_RATIONALE_MS = 30000;
+// The brief's vertical is a convenience while someone types; a whole library takes longer to label.
+const TIMEOUT_BRIEF_LABELS_MS = 20000;
+const TIMEOUT_LABEL_SUGGESTIONS_MS = 60000;
+const MAX_LABEL_SUGGESTIONS = 40;
 const TIMEOUT_AUDIENCE_ANALYSIS_MS = 30000;
 // Per-dossier cap on the research text saved with a plan. Four at this size is ~100KB.
 const RESEARCH_SNAPSHOT_MAX_CHARS = 25000;
@@ -3064,7 +3095,7 @@ app.post("/api/plans/:id/refresh-content", async (req, res) => {
           channelPlan: describeChannelPlan(profile),
           publishers: publishersLine(profile),
           ledger: ledgerFor(profile, inputs),
-          research: researchForPrompt(inputs.research),
+          research: `${profile.partnerEvidence ? `${partnerRulesFor(profile.partnerEvidence)}\n\n` : ""}${researchForPrompt(inputs.research)}`,
           draft: currentNarrative(profile),
           planNote: planNarrativeNote(profile),
         }),
@@ -3899,6 +3930,11 @@ async function currentPartnerProviders() {
   return { providers: resolveProviders(record?.overrides ?? []), revision: record?.revision ?? 0 };
 }
 
+async function currentVerticals() {
+  const record = await (await getStorage()).getResearchVerticals();
+  return { verticals: record?.verticals?.length ? record.verticals : DEFAULT_VERTICALS, revision: record?.revision ?? 0 };
+}
+
 function respondToResearchError(res: any, err: any, context: string) {
   if (err instanceof RevisionConflictError) {
     res.status(409).json({ error: "This research was changed by someone else. Reload it and try again.", code: "REVISION_CONFLICT", currentRevision: err.currentRevision });
@@ -3942,6 +3978,93 @@ app.put("/api/research/providers", requireAdmin, async (req, res) => {
   }
 });
 
+app.get("/api/research/verticals", async (_req, res) => {
+  try {
+    res.json(await currentVerticals());
+  } catch (err) {
+    respondToResearchError(res, err, "load the verticals");
+  }
+});
+
+// Plans made lately, by vertical: the library's Coverage view puts the gaps that matter most on top.
+app.get("/api/research/plan-verticals", async (_req, res) => {
+  try {
+    res.json(plansByVertical(await (await getStorage()).listPlans()));
+  } catch (err) {
+    respondToResearchError(res, err, "count the plans");
+  }
+});
+
+app.put("/api/research/verticals", requireAdmin, async (req, res) => {
+  try {
+    const { verticals } = await currentVerticals();
+    await (await getStorage()).saveResearchVerticals(normalizeVerticalList(req.body?.verticals, verticals), actorName(req), Number(req.body?.revision) || 0);
+    res.json(await currentVerticals());
+  } catch (err) {
+    respondToResearchError(res, err, "save the verticals");
+  }
+});
+
+// Proposed labels for research nobody has labelled, from titles and descriptions only. Saves
+// nothing: a person confirms each one, which is an ordinary dataset edit.
+app.post("/api/research/suggest-labels", async (_req, res) => {
+  try {
+    const [library, { verticals }] = await Promise.all([(await getStorage()).listResearchDatasets(), currentVerticals()]);
+    const unlabeled = library.filter(needsLabels).slice(0, MAX_LABEL_SUGGESTIONS);
+    if (unlabeled.length === 0) {
+      res.json({ proposals: [] });
+      return;
+    }
+    const data = await generateStructuredJson(getAiClient(), {
+      ...labelSuggestionPrompt(unlabeled, verticals, tagsInUse(library)),
+      schema: labelSuggestionSchema,
+      thinkingLevel: "low",
+      timeoutMs: TIMEOUT_LABEL_SUGGESTIONS_MS,
+    });
+    res.json({ proposals: normalizeLabelSuggestions(data, unlabeled, verticals) });
+  } catch (err) {
+    respondToResearchError(res, err, "suggest labels");
+  }
+});
+
+// The brief's vertical and subject tags, so the picker can offer research that fits. The
+// advertiser's last plan is asked first: someone has already settled it there.
+app.post("/api/research/suggest-brief-labels", async (req, res) => {
+  try {
+    const brief = {
+      advertiserName: typeof req.body?.advertiserName === "string" ? req.body.advertiserName.trim().slice(0, 200) : "",
+      url: typeof req.body?.url === "string" ? req.body.url.trim().slice(0, 300) : "",
+      text: typeof req.body?.text === "string" ? req.body.text.trim().slice(0, 1500) : "",
+    };
+    if (!brief.advertiserName && !brief.url && !brief.text) {
+      res.json({ verticals: [], tags: [], source: "suggested" });
+      return;
+    }
+    const storage = await getStorage();
+    const { verticals } = await currentVerticals();
+    const key = toAdvertiserKey(brief.advertiserName);
+    if (key) {
+      const latest = (await storage.listPlans()).filter((p) => toAdvertiserKey(p.advertiserName || "") === key).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0];
+      const payload = latest ? ((await storage.getPlan(latest.id))?.payload as any) : null;
+      const settled = normalizeVerticalIds(payload?.verticals, verticals.filter((v) => !v.retired), MAX_BRIEF_VERTICALS);
+      if (settled.length > 0) {
+        res.json({ verticals: settled, tags: normalizeTags(payload?.briefTags), source: "advertiser" });
+        return;
+      }
+    }
+    const subjectTags = tagsInUse(await storage.listResearchDatasets()).filter(isSubjectTag).slice(0, 120);
+    const data = await generateStructuredJson(getAiClient(), {
+      ...briefLabelPrompt(brief, verticals, subjectTags),
+      schema: briefLabelSchema,
+      thinkingLevel: "low",
+      timeoutMs: TIMEOUT_BRIEF_LABELS_MS,
+    });
+    res.json({ ...normalizeBriefLabels(data, verticals, subjectTags), source: "suggested" });
+  } catch (err) {
+    respondToResearchError(res, err, "suggest the vertical");
+  }
+});
+
 app.get("/api/research/datasets", async (_req, res) => {
   try {
     res.json({ datasets: await (await getStorage()).listResearchDatasets() });
@@ -3979,6 +4102,66 @@ app.get("/api/research/datasets/:id/files/:fileId", async (req, res) => {
   }
 });
 
+async function researchSourceSheets(file: ResearchFileRef): Promise<SourceSheet[] | null> {
+  const stored = await (await getResearchFileStore()).get(file.storedId);
+  return stored ? cachedSourceSheets(file.storedId, file.fileName, stored.bytes) : null;
+}
+
+// The part of a spreadsheet or document a figure came from, to show beside it. PDFs and images are
+// shown by the browser itself, from the file route above.
+app.get("/api/research/datasets/:id/files/:fileId/view", async (req, res) => {
+  try {
+    const dataset = await (await getStorage()).getResearchDataset(req.params.id);
+    const file = dataset?.files.find((f) => f.id === req.params.fileId);
+    if (!file || !(isSpreadsheet(file.fileName) || isTextDocument(file.fileName))) {
+      res.status(404).json({ error: "That file cannot be shown here." });
+      return;
+    }
+    let sheets: SourceSheet[] | null = null;
+    try {
+      sheets = await researchSourceSheets(file);
+    } catch (err: any) {
+      console.error(`[RESEARCH] Could not read ${file.storedId} for viewing:`, err?.message || err);
+      res.status(422).json({ error: "This file could not be opened here. Open the original instead." });
+      return;
+    }
+    if (!sheets) {
+      res.status(404).json({ error: "That file was not found." });
+      return;
+    }
+    const q = (key: string) => (typeof req.query[key] === "string" ? (req.query[key] as string).slice(0, 200) : "");
+    res.set("Cache-Control", "private, no-store");
+    res.json(viewSource(sheets, isSpreadsheet(file.fileName) ? "table" : "text", { location: q("location"), figure: q("figure"), sheet: q("sheet") }));
+  } catch (err) {
+    respondToResearchError(res, err, "open the source");
+  }
+});
+
+// Figures whose number is nowhere in the spreadsheet they came from. Worked out on request rather
+// than at upload, so it also covers research uploaded before this check existed.
+app.get("/api/research/datasets/:id/checks", async (req, res) => {
+  try {
+    const dataset = await (await getStorage()).getResearchDataset(req.params.id);
+    if (!dataset) throw new ResearchDatasetNotFoundError(req.params.id);
+    const notInSource: string[] = [];
+    const unreadable: string[] = [];
+    for (const file of dataset.files.filter((f) => isSpreadsheet(f.fileName))) {
+      const facts = dataset.facts.filter((f) => f.fileName === file.fileName);
+      if (facts.length === 0) continue;
+      try {
+        const sheets = await researchSourceSheets(file);
+        if (sheets) notInSource.push(...figuresNotInSource(facts, sheets));
+        else unreadable.push(file.fileName);
+      } catch {
+        unreadable.push(file.fileName);
+      }
+    }
+    res.json({ notInSource, unreadable });
+  } catch (err) {
+    respondToResearchError(res, err, "check the figures");
+  }
+});
+
 const researchUpload = multer({ dest: os.tmpdir(), limits: { fileSize: MAX_PACKAGE_FILE_BYTES, files: MAX_RESEARCH_FILES } });
 const receiveResearchFiles: express.RequestHandler = (req, res, next) => {
   researchUpload.array("files", MAX_RESEARCH_FILES)(req, res, (err: any) => {
@@ -3999,6 +4182,8 @@ async function runResearchExtraction(
   files: Array<{ name: string; buffer: Buffer; mimeType: string; role: ResearchFileRef["role"] }>,
   providerHint: string | null,
   uploaded: string[],
+  labeling: { verticals: Vertical[]; tags: string[] },
+  alreadyRead: string[] = [],
 ): Promise<string> {
   const content: any[] = [];
   for (const file of files) {
@@ -4016,7 +4201,7 @@ async function runResearchExtraction(
     model: "gpt-5.6",
     tools: [{ type: "code_interpreter", container: { type: "auto", memory_limit: "4g" } }],
     input: [{ role: "user", content }],
-    instructions: extractionInstructions(files.map((f) => ({ fileName: f.name, role: f.role })), isPartnerProviderId(providerHint) ? providerHint : null),
+    instructions: extractionInstructions(files.map((f) => ({ fileName: f.name, role: f.role })), isPartnerProviderId(providerHint) ? providerHint : null, labeling, alreadyRead),
   } as any);
   return response.output_text || "";
 }
@@ -4052,7 +4237,7 @@ app.post("/api/research/datasets", receiveResearchFiles, async (req, res) => {
 
     // The same file twice in the library would double its facts in a plan.
     const storage = await getStorage();
-    const library = await storage.listResearchDatasets();
+    const [library, { verticals }] = await Promise.all([storage.listResearchDatasets(), currentVerticals()]);
     const duplicates = files.flatMap((f) => {
       const match = library.find((d) => (d.fileHashes ?? []).includes(f.sha256));
       return match ? [`"${f.name}" is already in the library as "${match.title}"`] : [];
@@ -4085,21 +4270,25 @@ app.post("/api/research/datasets", receiveResearchFiles, async (req, res) => {
     let parsed: any = null;
     try {
       openai = getOpenaiClient();
-      const output = await runResearchExtraction(openai, fresh, providerHint, openaiFileIds);
+      const output = await runResearchExtraction(openai, fresh, providerHint, openaiFileIds, { verticals, tags: tagsInUse(library) });
       parsed = parseModelJson(output, fresh[0].name);
     } catch (err: any) {
       // The files are kept: the upload is not lost, and the reviewer can add the facts by re-reading later.
       console.error("[RESEARCH] Extraction failed:", err?.message || err);
       extraction = { status: "failed", at: now, error: String(err?.message || err).slice(0, 300) };
     }
-    const read = normalizeExtraction(parsed, refs, () => crypto.randomUUID());
-    const advertiserName = typeof req.body?.advertiserName === "string" ? req.body.advertiserName.trim().slice(0, 120) : "";
+    const read = normalizeExtraction(parsed, refs, () => crypto.randomUUID(), verticals);
+    // The uploader's advertiser wins; otherwise whom the material says it was prepared for.
+    const preparedFor = (typeof req.body?.advertiserName === "string" ? req.body.advertiserName.trim().slice(0, 120) : "") || read.preparedFor;
+    // Research made for someone starts as theirs alone; widening it is a person's decision. The AI's
+    // labels are stored unconfirmed, so nothing is suggested from them until the review is saved.
+    const labels = normalizeLabels({ ...read.labels, ...(preparedFor ? { audience: "advertiser" } : read.labels.audience === "advertiser" ? { audience: undefined } : {}) }, { advertiserName: preparedFor, verticals });
     const dataset = await storage.createResearchDataset({
       title: read.title,
       provider: isPartnerProviderId(providerHint) ? providerHint : read.provider !== "other" ? read.provider : guessProvider(...fresh.map((f) => f.name)),
       providerLabel: read.providerLabel,
-      // The uploader's advertiser wins; otherwise whom the material says it was prepared for.
-      advertiserName: advertiserName || read.preparedFor,
+      advertiserName: preparedFor,
+      ...labels,
       category: read.category,
       markets: read.markets,
       period: read.period,
@@ -4126,6 +4315,78 @@ app.post("/api/research/datasets", receiveResearchFiles, async (req, res) => {
   }
 });
 
+// Reads the stored originals again, for an upload that failed or missed figures. The reading takes
+// minutes, so it is joined to the dataset as it stands when it finishes: whatever was reviewed
+// meanwhile is kept, and the write is still compare-and-swap.
+const REREAD_WRITE_ATTEMPTS = 3;
+app.post("/api/research/datasets/:id/reread", async (req, res) => {
+  req.socket.setTimeout(0);
+  holdOpenForLongRequest(req, res);
+  const openaiFileIds: string[] = [];
+  let openai: OpenAI | null = null;
+  try {
+    const storage = await getStorage();
+    const existing = await storage.getResearchDataset(req.params.id);
+    if (!existing || existing.archived) throw new ResearchDatasetNotFoundError(req.params.id);
+    logUsageOnFinish(req, res, "research_upload", { advertiserName: existing.advertiserName || undefined, detail: "reread" });
+    if (existing.facts.length >= MAX_FACTS_PER_DATASET) {
+      res.status(422).json({ error: `This upload already has the most figures one can hold (${MAX_FACTS_PER_DATASET}).`, code: "FULL" });
+      return;
+    }
+    const [library, { verticals }, fileStore] = await Promise.all([storage.listResearchDatasets(), currentVerticals(), getResearchFileStore()]);
+    const files = await Promise.all(existing.files.map(async (f) => {
+      const stored = await fileStore.get(f.storedId);
+      return stored ? { name: f.fileName, buffer: stored.bytes, mimeType: f.contentType, role: f.role } : null;
+    }));
+    const found = files.filter((f): f is NonNullable<typeof f> => f !== null);
+    if (found.length === 0) {
+      res.status(404).json({ error: "The original files were not found, so they cannot be read again. Upload them as new research." });
+      return;
+    }
+    sendLongRequestProgress(res, { status: "reading", files: found.length });
+    let parsed: any;
+    try {
+      openai = getOpenaiClient();
+      parsed = parseModelJson(await runResearchExtraction(openai, found, existing.provider === "other" ? null : existing.provider, openaiFileIds, { verticals, tags: tagsInUse(library) }, existing.facts.map((f) => f.statement)), found[0].name);
+    } catch (err: any) {
+      // Nothing is written: a failed second reading must not mark a good upload as failed.
+      console.error("[RESEARCH] Reading again failed:", err?.message || err);
+      res.status(502).json({ error: "The files could not be read this time. Nothing was changed; try again in a few minutes.", code: "READ_FAILED" });
+      return;
+    }
+    const actor = actorName(req);
+    const read = normalizeExtraction(parsed, existing.files, () => crypto.randomUUID(), verticals);
+    for (let attempt = 1; ; attempt++) {
+      const latest = await storage.getResearchDataset(existing.id);
+      if (!latest || latest.archived) throw new ResearchDatasetNotFoundError(existing.id);
+      const merged = mergeReread(latest.facts, read.facts);
+      const advertiserName = latest.advertiserName || (latest.extraction.status === "failed" ? read.preparedFor : "");
+      // A first reading that failed proposed no labels either; labels anyone has set are left alone.
+      const labels = needsLabels(latest) && !latest.verticals?.length && !latest.tags?.length
+        ? normalizeLabels({ ...read.labels, ...(advertiserName ? { audience: "advertiser" } : read.labels.audience === "advertiser" ? { audience: undefined } : {}) }, { advertiserName, verticals })
+        : {};
+      try {
+        const dataset = await storage.updateResearchDataset(
+          latest.id,
+          { ...latest, ...fillDetails(latest, read), ...labels, advertiserName, facts: merged.facts, extraction: { status: "done", at: new Date().toISOString() }, actor },
+          latest.revision,
+        );
+        console.log(`[RESEARCH] ${dataset.id} read again by ${actor}: ${merged.added} added, ${merged.repeats} already there, ${merged.overLimit} over the limit.`);
+        res.json({ dataset, added: merged.added, repeats: merged.repeats, overLimit: merged.overLimit });
+        return;
+      } catch (err) {
+        if (!(err instanceof RevisionConflictError) || attempt >= REREAD_WRITE_ATTEMPTS) throw err;
+      }
+    }
+  } catch (err) {
+    respondToResearchError(res, err, "read the research again");
+  } finally {
+    for (const id of openaiFileIds) {
+      openai?.files.delete(id).catch((err: any) => console.error("[RESEARCH] Could not delete OpenAI file:", err?.message || err));
+    }
+  }
+});
+
 // The reviewer's changes: metadata, and each fact's wording, measure and approval.
 app.put("/api/research/datasets/:id", async (req, res) => {
   try {
@@ -4138,7 +4399,7 @@ app.put("/api/research/datasets/:id", async (req, res) => {
       return;
     }
     const actor = actorName(req);
-    const edited = applyDatasetEdit(existing, req.body, actor, new Date().toISOString());
+    const edited = applyDatasetEdit(existing, req.body, actor, new Date().toISOString(), (await currentVerticals()).verticals);
     const dataset = await storage.updateResearchDataset(existing.id, { ...edited, extraction: existing.extraction, files: existing.files, actor }, expected);
     res.json({ dataset });
   } catch (err) {
@@ -4152,6 +4413,38 @@ app.post("/api/research/datasets/:id/archive", async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     respondToResearchError(res, err, "remove research");
+  }
+});
+
+// Which figures a plan would be given, before it is built: the same selection generation makes, with
+// no model call. An estimate for a new plan, because generation also ranks on the Brief of Record,
+// which is written after the run starts. For a saved plan (planId) it is exact.
+app.post("/api/research/preview-selection", async (req, res) => {
+  try {
+    const storage = await getStorage();
+    const planId = typeof req.body?.planId === "string" ? req.body.planId : "";
+    const plan = planId ? await storage.getPlan(planId) : null;
+    if (planId && (!plan || plan.archived)) {
+      res.status(404).json({ error: `Plan '${planId}' was not found.`, code: "NOT_FOUND" });
+      return;
+    }
+    const text = (value: unknown, max: number) => (typeof value === "string" ? value.slice(0, max) : "");
+    const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
+    const pinned = normalizePins(req.body?.pinned);
+    const partner = buildPartnerDossier(datasets, {
+      advertiserName: plan ? plan.advertiserName || "" : text(req.body?.advertiserName, 200),
+      providers,
+      brief: plan ? partnerBriefFromPlan(plan) : { text: text(req.body?.text, 20000), geography: text(req.body?.geography, 4000) },
+      pinned,
+    });
+    res.json({
+      used: partner?.evidence.figures ?? [],
+      leftOut: partner?.leftOut.flatMap((d) => d.figures) ?? [],
+      pinned: partner?.evidence.pinned ?? [],
+      droppedPins: partner ? partner.droppedPins : pinned.length,
+    });
+  } catch (err) {
+    respondToResearchError(res, err, "preview the partner figures");
   }
 });
 
@@ -4199,6 +4492,17 @@ async function buildCompetitiveLandscape(datasets: ResearchDataset[], planAdvert
   return normalizeCompetitive(data, source, refs, { planAdvertiser, providers });
 }
 
+/** Up to three charts from the partner figures, or none when no figures make a fair comparison. */
+async function buildPartnerCharts(datasets: ResearchDataset[], planAdvertiser: string, providers: PartnerProvider[], brief: PartnerBrief): Promise<PartnerChart[]> {
+  const ask = chartsInput(datasets, { planAdvertiser, providers, brief, campaign: `CAMPAIGN: ${planAdvertiser}\nMarkets: ${brief.geography || "National"}\n${brief.text.slice(0, 2000)}` });
+  if (!ask) return [];
+  const { data } = await generateStructuredJsonWithFallback(getAiClient(), { systemInstruction: CHARTS_SYSTEM_INSTRUCTION, input: ask.input, schema: chartsSchema }, PARTNER_SIDE_ATTEMPTS);
+  const charts = normalizeCharts(data, ask.refs, { planAdvertiser, providers, newId: () => crypto.randomUUID() });
+  const asked = Array.isArray((data as any)?.charts) ? (data as any).charts.length : 0;
+  console.log(`[PARTNER CHARTS] ${charts.length} of ${asked} proposed chart(s) kept.`);
+  return charts;
+}
+
 function allocationChannelsOf(profile: any) {
   const mediaPlan = profile?.channelStrategy?.mediaPlan;
   const locked: string[] = profile?.channelStrategy?.lockedAllocationChannelIds || [];
@@ -4236,7 +4540,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     }
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan) });
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan), pinned: normalizePins(req.body?.pinned) });
     if (!partner) {
       res.status(422).json({ error: "None of the chosen research has approved figures yet. Approve its figures in the research library first.", code: "NO_APPROVED_FACTS" });
       return;
@@ -4258,7 +4562,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
             channelPlan: describeChannelPlan(profile),
             publishers: publishersLine(profile),
             ledger: ledgerFor(profile, { ...inputs, research }),
-            research: `${PARTNER_DATA_RULES}\n\n${researchForPrompt(research)}`,
+            research: `${partnerRulesFor(partner.evidence)}\n\n${researchForPrompt(research)}`,
             draft: currentNarrative(profile),
             planNote: planNarrativeNote(profile),
           }),
@@ -4273,7 +4577,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     const { channels, addable } = allocationChannelsOf(profile);
     const allocationTask = (async () => {
       if (channels.length < 2) return [];
-      const refs = factRefs(datasets, providers, undefined, undefined, partnerBriefFromPlan(plan));
+      const refs = factRefs(datasets, providers, undefined, undefined, partnerBriefFromPlan(plan), advertiser);
       const { data } = await generateStructuredJsonWithFallback(
         getAiClient(),
         { systemInstruction: ALLOCATION_SYSTEM_INSTRUCTION, input: allocationInput({ campaign: inputs.campaignLine, channels, addable, refs, planAdvertiser: advertiser }), schema: allocationSchema },
@@ -4289,10 +4593,11 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       });
     })();
 
-    const [narrative, proposals, competitive] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets, advertiser, providers)]);
+    const [narrative, proposals, competitive, charts] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets, advertiser, providers), buildPartnerCharts(datasets, advertiser, providers, partnerBriefFromPlan(plan))]);
     const failure = (r: PromiseSettledResult<unknown>) => (r.status === "rejected" ? (r.reason?.message || String(r.reason)) : null);
     if (narrative.status === "rejected") console.error("[PARTNER RESEARCH] Narrative rewrite failed:", narrative.reason);
     if (proposals.status === "rejected") console.error("[PARTNER RESEARCH] Budget proposals failed:", proposals.reason);
+    if (charts.status === "rejected") console.error("[PARTNER RESEARCH] Charts failed:", charts.reason);
     if (competitive.status === "rejected") console.error("[PARTNER RESEARCH] Competitive landscape failed:", competitive.reason);
     console.log(`[PARTNER RESEARCH] Preview for plan ${plan.id} r${plan.revision}: ${partner.evidence.factCount} figures, ${narrative.status === "fulfilled" ? narrative.value.length : "no"} narrative change(s), ${proposals.status === "fulfilled" ? proposals.value.length : "no"} budget proposal(s), ${competitive.status === "fulfilled" && competitive.value ? "a" : "no"} competitive landscape.`);
     res.json({
@@ -4300,10 +4605,12 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       revision: plan.revision,
       evidence: partner.evidence,
       leftOut: partner.leftOut,
+      droppedPins: partner.droppedPins,
       narrative: narrative.status === "fulfilled" ? narrative.value : [],
       proposals: proposals.status === "fulfilled" ? proposals.value : [],
       competitive: competitive.status === "fulfilled" ? competitive.value : null,
-      errors: { narrative: failure(narrative), proposals: failure(proposals), competitive: failure(competitive) },
+      charts: charts.status === "fulfilled" ? charts.value : [],
+      errors: { narrative: failure(narrative), proposals: failure(proposals), competitive: failure(competitive), charts: failure(charts) },
     });
   } catch (err: any) {
     console.error("[PARTNER RESEARCH] Preview failed:", err);
@@ -4333,7 +4640,7 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
     // Rebuilt from the facts as they stand now, not taken from the browser.
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan) });
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan), pinned: normalizePins(req.body?.pinned) });
     if (!partner) {
       res.status(422).json({ error: "None of the chosen research has approved figures any more.", code: "NO_APPROVED_FACTS" });
       return;
@@ -4346,6 +4653,13 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     }
     const { applied, stale } = applyNarrativeChanges(profile, req.body?.narrative);
     const competitive = verifyCompetitive(req.body?.competitive, datasets.find((d) => d.id === req.body?.competitive?.datasetId), advertiser, providers);
+    // Charts the planner kept replace the plan's own. With none kept, the plan keeps the ones it has
+    // (a planner may have retitled them), unless their research is no longer used.
+    const inUse = new Set(partner.evidence.datasets.map((d) => d.id));
+    const used = datasets.filter((d) => inUse.has(d.id));
+    const kept = verifyCharts(req.body?.charts, used, advertiser, providers);
+    const charts = kept.length > 0 ? kept : refreshCharts(profile.partnerEvidence?.charts || [], used);
+    partner.evidence = withChartFigures(partner.evidence, charts, datasets, advertiser, providers);
     attachPartnerResearch(profile, partner, { competitive, snapshotMaxChars: RESEARCH_SNAPSHOT_MAX_CHARS });
 
     // Budget moves: every kept proposal's operations are solved together, and if any part no
@@ -4382,7 +4696,9 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     }, expectedRevision);
     res.locals.usage = { advertiserName: plan.advertiserName, count: partner.evidence.factCount, detail: [...new Set(partner.evidence.providers.map((p) => p.id))].join(",") };
     console.log(`[PARTNER RESEARCH] Plan ${plan.id}: ${partner.evidence.factCount} figures, ${applied.length} narrative field(s) (${stale.length} stale), ${competitive ? "competitive landscape" : "no landscape"}, ${budgetChanges} budget change(s); r${expectedRevision} -> r${updated.revision}.`);
-    res.json({ success: true, plan: updated, applied, stale, budgetChanges });
+    // Told to the planner now rather than saved as a notice: the Data Partners panel keeps showing it
+    // for as long as it is true.
+    res.json({ success: true, plan: updated, applied, stale, budgetChanges, missedPins: (figureUse(finalPayload.profile)?.missedPins ?? []).map((f) => f.statement) });
   } catch (err: any) {
     respondToStorageError(res, err, "add the partner research to this plan");
   }
@@ -4656,7 +4972,8 @@ app.get("/api/images/:id", async (req, res) => {
 // Public, unauthenticated view of an actively shared plan
 // Sections built from the client's campaign data are left out of a share link while the planner
 // has them switched off. Hiding is otherwise display-only, which is not enough for these: the
-// share response would still carry them. Hidden personas and headshots are emptied the same way.
+// share response would still carry them. Hidden personas and headshots are emptied the same way,
+// and the research text and planner notices never go out at all (src/research/partnerShare.ts).
 function withoutHiddenClientSections<T extends { payload: any }>(plan: T): T {
   const profile = plan.payload?.profile;
   const hidden: string[] = Array.isArray(profile?.hiddenSections) ? profile.hiddenSections : [];
@@ -4665,10 +4982,12 @@ function withoutHiddenClientSections<T extends { payload: any }>(plan: T): T {
   const recap = hasCampaignRecap(profile) && !drop.some(([, key]) => key === "campaignRecap") ? clientRecap(profile.campaignRecap) : null;
   const personas = Array.isArray(profile?.personas) ? personasForShare(profile.personas) : null;
   const executiveBrief = profile?.executiveBrief ? briefForShare(profile.executiveBrief, profile.personas) : null;
-  if (drop.length === 0 && (!recap || recap === profile.campaignRecap) && !personas && !executiveBrief) return plan;
-  const nextProfile = { ...profile, ...(recap ? { campaignRecap: recap } : {}), ...(personas ? { personas } : {}), ...(executiveBrief ? { executiveBrief } : {}) };
+  if (!profile || typeof profile !== "object") return plan;
+  const nextProfile: Record<string, any> = withoutInternalResearch({ ...profile, ...(recap ? { campaignRecap: recap } : {}), ...(personas ? { personas } : {}), ...(executiveBrief ? { executiveBrief } : {}) });
   for (const [, key] of drop) delete nextProfile[key];
-  return { ...plan, payload: { ...plan.payload, profile: nextProfile } };
+  // The brief's vertical and tags are how research is filed here; a client is not shown them.
+  const { verticals, verticalsSource, briefTags, ...payload } = plan.payload;
+  return { ...plan, payload: { ...payload, profile: nextProfile } };
 }
 
 app.get("/api/share/plan", async (req, res) => {
@@ -6157,6 +6476,7 @@ app.post("/api/generate-profile", async (req, res) => {
     ? req.body.pastCampaignIds.filter((id: unknown): id is string => typeof id === "string" && id.length > 0).slice(0, 10)
     : [];
   // Partner research the planner ticked in the brief. Only its approved facts are used.
+  const pinnedFigureIds = normalizePins(req.body?.pinnedFigureIds);
   const researchDatasetIds: string[] = Array.isArray(req.body?.researchDatasetIds)
     ? [...new Set<string>(req.body.researchDatasetIds.filter((id: unknown): id is string => typeof id === "string" && id.length > 0))].slice(0, 20)
     : [];
@@ -6656,6 +6976,8 @@ INSTRUCTIONS:
     // The competitive landscape is drawn alongside the research and synthesis, so it adds no time to
     // the run unless it is still going at the end; it is then skipped rather than waited on.
     let competitivePromise: Promise<CompetitiveLandscape | null> = Promise.resolve(null);
+    let partnerChartsPromise: Promise<PartnerChart[]> = Promise.resolve([]);
+    let partnerDatasets: ResearchDataset[] = [];
     if (researchDatasetIds.length > 0) {
       try {
         const storage = await getStorage();
@@ -6664,24 +6986,33 @@ INSTRUCTIONS:
           currentPartnerProviders(),
         ]);
         const found = datasets.filter((d): d is ResearchDataset => Boolean(d && !d.archived));
+        const aboutPlan = partnerBrief({ advertiser: cleanAdvertiserName, campaignFocus, audienceDescription: cleanAudienceDesc, additionalContext: cleanAdditionalContext, targetPersonas: cleanTargetPersonas, geography: promptGeography, briefOfRecord });
         partner = buildPartnerDossier(found, {
           advertiserName: cleanAdvertiserName,
           providers,
-          brief: partnerBrief({ advertiser: cleanAdvertiserName, campaignFocus, audienceDescription: cleanAudienceDesc, additionalContext: cleanAdditionalContext, targetPersonas: cleanTargetPersonas, geography: promptGeography, briefOfRecord }),
+          brief: aboutPlan,
+          pinned: pinnedFigureIds,
         });
         if (partner) {
           sendEvent("status", { message: `Reading ${partner.evidence.factCount} verified figures from partner research: ${[...new Set(partner.evidence.datasets.map((d) => d.providerLabel))].join(", ")}.` });
           const usedIds = new Set(partner.evidence.datasets.map((d) => d.id));
-          competitivePromise = buildCompetitiveLandscape(found.filter((d) => usedIds.has(d.id)), cleanAdvertiserName, providers).catch((err) => {
+          partnerDatasets = found.filter((d) => usedIds.has(d.id));
+          partnerChartsPromise = buildPartnerCharts(partnerDatasets, cleanAdvertiserName, providers, aboutPlan).catch((err) => {
+            console.error("[GENERATE] Partner charts failed:", err?.message || err);
+            return [];
+          });
+          competitivePromise = buildCompetitiveLandscape(partnerDatasets, cleanAdvertiserName, providers).catch((err) => {
             console.error("[GENERATE] Competitive landscape failed:", err?.message || err);
             return null;
           });
         }
         // Credited by partner, not by the upload's title, which may name another client.
         if (partner?.leftOut.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `More partner figures were approved than a plan can hold, so the ones closest to the brief were used: ${describeLeftOut(partner.leftOut)}. To see which were left out, open Update Partner Research and prepare the changes; to make room, choose fewer datasets or reject figures this plan does not need.` });
+        const droppedPins = partner ? partner.droppedPins : pinnedFigureIds.length;
+        if (droppedPins > 0) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${droppedPins} pinned figure${droppedPins === 1 ? " was" : "s were"} not used: ${droppedPins === 1 ? "it is" : "they are"} no longer approved, or ${droppedPins === 1 ? "its" : "their"} research is not chosen for this plan.` });
         if (found.length < researchDatasetIds.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${researchDatasetIds.length - found.length} chosen partner research upload(s) could not be found and were left out.` });
         const unapproved = found.filter((d) => !d.facts.some((f) => f.status === "approved"));
-        if (unapproved.length > 0) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `No approved figures yet in ${unapproved.map((d) => `"${d.title}"`).join(", ")}, so ${unapproved.length === 1 ? "it was" : "they were"} not used. Approve its figures in the research library and regenerate.` });
+        if (unapproved.length > 0) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `No approved figures yet in the chosen ${[...new Set(unapproved.map((d) => creditFor(d)))].join(", ")} research, so ${unapproved.length === 1 ? "it was" : `those ${unapproved.length} uploads were`} not used. Approve its figures in the research library and regenerate.` });
       } catch (err: any) {
         console.error("[GENERATE] Could not read partner research:", err?.message || err);
         pushAlert(generationAlerts, { section: "partnerData", severity: "failed", message: `The chosen partner research could not be read (${err?.message || err}); the plan was built without it.` });
@@ -6750,7 +7081,7 @@ CRITICAL STRUCTURAL, COHESIVENESS & QUALITY RULES:
 
 8b. ${EVIDENCE_RULES}
    These apply to every field you write: personas, takeaways, recommendations, overviews, chart sources and publisher rationales.
-${partner ? `\n8c. ${PARTNER_DATA_RULES}\n` : ""}
+${partner ? `\n8c. ${partnerRulesFor(partner.evidence)}\n` : ""}
 ${ctvPublishersSection}
 
 10. EXACTLY 4 PERSONAS (MANDATORY & USER SPECIFICATION / ORIGIN RULES):
@@ -7200,7 +7531,7 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
               channelPlan: describeChannelPlan(originalData),
               publishers: publishersLine(originalData),
               ledger: ledgerFor(originalData, auditInputs),
-              research: `${partner ? `${PARTNER_DATA_RULES}\n\n` : ""}${researchForPrompt(auditInputs.research)}`,
+              research: `${partner ? `${partnerRulesFor(partner.evidence)}\n\n` : ""}${researchForPrompt(auditInputs.research)}`,
               draft: currentNarrative(originalData),
               planNote: planNarrativeNote(originalData),
             }),
@@ -7322,9 +7653,12 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
     // The data partners head the registry: what the client should see first is that the plan
     // rests on named, licensed data. Synthesis may have listed a partner from the web pool too.
     // The research snapshot attachPartnerResearch writes is replaced below with the full one.
-    const competitive = partner
-      ? await Promise.race([competitivePromise, new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000))])
-      : null;
+    // The landscape may take a few more seconds; charts are an extra and are never waited for.
+    const within = <T,>(ms: number, work: Promise<T>, otherwise: T) => Promise.race([work, new Promise<T>((resolve) => setTimeout(() => resolve(otherwise), ms))]);
+    const [competitive, partnerCharts] = partner
+      ? await Promise.all([within(5000, competitivePromise, null), within<PartnerChart[]>(0, partnerChartsPromise, [])])
+      : [null, []];
+    if (partner) partner.evidence = withChartFigures(partner.evidence, partnerCharts, partnerDatasets, cleanAdvertiserName, (await currentPartnerProviders()).providers);
     attachPartnerResearch(finalProfile, partner, { competitive, snapshotMaxChars: RESEARCH_SNAPSHOT_MAX_CHARS });
 
     if (Array.isArray(finalProfile.personas)) {
@@ -7344,6 +7678,8 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
     for (const alert of reportChartsNotFound(finalProfile, generationAlerts)) pushAlert(generationAlerts, alert);
     // Last, on the prose as delivered: the audit's fixes can reword a line into a geography claim.
     for (const alert of geoClaimAlerts(finalProfile, geoPlanFacts(geoSnapshot))) pushAlert(generationAlerts, alert);
+    // A pin is asked for, never forced in, so the planner is told which ones the writer left out.
+    for (const figure of figureUse(finalProfile)?.missedPins ?? []) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: missedPinNotice(figure) });
     finalProfile.generationAlerts = generationAlerts;
     // The footprint as it was sized, frozen with the plan: the Geo Footprint section and reach read
     // this, so a later change to the household data cannot move a saved plan's numbers.
@@ -7407,6 +7743,10 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
           briefMediaTypesOnly,
           additionalContext: additionalContext || "",
           targetPersonas: cleanTargetPersonas,
+          // Used to find research that fits; not yet read by the planning engine.
+          verticals: Array.isArray(draft?.verticals) ? draft.verticals.filter((id: unknown) => typeof id === "string").slice(0, MAX_BRIEF_VERTICALS) : [],
+          verticalsSource: draft?.verticalsSource,
+          briefTags: normalizeTags(draft?.briefTags),
           budget: draft?.budget,
           campaignLength: draft?.campaignLength,
           planningSettings,

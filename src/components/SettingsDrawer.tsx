@@ -63,6 +63,7 @@ import { DMA_MARKETS, DMA_SOURCE_LABEL } from "../planning/knowledge/dmaMarkets"
 import { NATIONAL_TV_HOUSEHOLDS, STATE_HOUSEHOLDS, STATE_HOUSEHOLDS_SOURCE_LABEL } from "../planning/knowledge/stateHouseholds";
 import { ScoutPromptsSettings } from "./ScoutPromptsSettings";
 import { DataPartnersSettings } from "./DataPartnersSettings";
+import { VerticalsSettings } from "./VerticalsSettings";
 import { UsageReport } from "./UsageReport";
 import { DashboardLinksPanel } from "./DashboardLinksPanel";
 import { PeoplePanel } from "./PeoplePanel";
@@ -820,7 +821,7 @@ export function SettingsDrawer({ open, settings, ctvPublishers, onClose, onSave,
           
           {/* ScoutAI prompt library: its own record, saved from inside the tab */}
           {activeTab === "prompts" && <ScoutPromptsSettings readOnly={readOnly} />}
-          {activeTab === "partners" && <DataPartnersSettings readOnly={readOnly} />}
+          {activeTab === "partners" && <div className="space-y-6"><DataPartnersSettings readOnly={readOnly} /><VerticalsSettings readOnly={readOnly} /></div>}
 
           {/* TAB 1: RECOMMENDED CTV PUBLISHERS */}
           {activeTab === "publishers" && (

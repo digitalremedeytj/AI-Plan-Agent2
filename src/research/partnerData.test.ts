@@ -162,7 +162,8 @@ test("partner sources head the registry, government data credited as such", () =
   const built = buildPartnerDossier([dataset({ provider: "census", providerLabel: "U.S. Census Bureau, ACS 2024" }), dataset({ provider: "gwi" })], { advertiserName: "Acme" })!;
   const sources = partnerSources(built.evidence);
   assert.deepEqual(sources.map((s) => [s.name, s.tier]), [["U.S. Census Bureau, ACS 2024", PARTNER_GOVERNMENT_TIER], ["GWI", PARTNER_LICENSED_TIER]]);
-  assert.match(sources[1].supportedClaims, /1 verified data point used/);
+  // How many figures a plan cites changes with every edit; the saved source text must not claim a number.
+  assert.doesNotMatch(sources[1].supportedClaims, /data point/);
 });
 
 test("a chart credited to a partner gets that partner's badge, an estimate never does", () => {
@@ -247,7 +248,7 @@ test("when figures do not all fit, the ones about the brief are used and the res
   assert.ok(built.dossier.text.length <= 3000);
   assert.equal(built.leftOut[0].approved, 61);
   assert.equal(built.leftOut[0].used, built.evidence.factCount);
-  assert.equal(built.leftOut[0].statements.length, 61 - built.evidence.factCount);
+  assert.equal(built.leftOut[0].figures.length, 61 - built.evidence.factCount);
   assert.equal((built.evidence as any).leftOut, undefined);
 });
 

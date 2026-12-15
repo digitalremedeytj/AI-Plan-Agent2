@@ -4,8 +4,15 @@
 // re-types numbers and redraws logos. Pure, so the rules are tested without rendering.
 
 import type { PartnerEvidence } from "./partnerData";
+import { CHART_KIND_LABELS } from "./partnerCharts";
 
-export type PartnerSlideKind = "partners" | "competitors" | "markets";
+/** A chart's slide is named by its place among the charts the client sees. */
+export type ChartSlideKind = `chart-${number}`;
+export type PartnerSlideKind = "partners" | "competitors" | "markets" | ChartSlideKind;
+
+/** The charts that get a slide: the ones not hidden, in the planner's order. */
+export const slideCharts = (evidence: PartnerEvidence) => (evidence.charts || []).filter((c) => !c.hidden);
+export const chartOfSlide = (evidence: PartnerEvidence, kind: PartnerSlideKind) => kind.startsWith("chart-") ? slideCharts(evidence)[Number(kind.slice(6))] ?? null : null;
 
 export interface PartnerSlideSpec {
   kind: PartnerSlideKind;
@@ -22,13 +29,14 @@ export const MIN_MARKETS_FOR_SLIDE = 3;
  */
 export function partnerSlides(
   evidence: PartnerEvidence | null | undefined,
-  hidden: { dataPartners: boolean; competitive: boolean },
+  hidden: { dataPartners: boolean; competitive: boolean; charts?: boolean },
 ): PartnerSlideSpec[] {
   if (!evidence) return [];
   const out: PartnerSlideSpec[] = [];
   if (!hidden.dataPartners && evidence.datasets.length > 0) {
-    out.push({ kind: "partners", label: "Data partners", description: "Logos, verified data points and what each dataset measured" });
+    out.push({ kind: "partners", label: "Data partners", description: "Logos, partner figures and what each dataset measured" });
   }
+  if (!hidden.charts) slideCharts(evidence).forEach((chart, i) => out.push({ kind: `chart-${i}`, label: chart.title, description: CHART_KIND_LABELS[chart.kind] }));
   const c = evidence.competitive;
   if (c && !hidden.competitive) {
     if (c.competitors.length > 0 || c.mediaTypes.length > 0) {
@@ -44,7 +52,7 @@ export function partnerSlides(
 /** "gateway_fiber_data_partners_competitive_spend_16x9.png" */
 export function partnerSlideFileName(advertiser: string, kind: PartnerSlideKind | "all", ratio: string, ext: "png" | "pdf"): string {
   const base = (advertiser || "plan").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "plan";
-  const part = kind === "all" ? "data_partners" : `data_partners_${kind === "partners" ? "overview" : kind === "competitors" ? "competitive_spend" : "markets"}`;
+  const part = kind === "all" ? "data_partners" : `data_partners_${kind === "partners" ? "overview" : kind === "competitors" ? "competitive_spend" : kind === "markets" ? "markets" : `chart_${Number(kind.slice(6)) + 1}`}`;
   return `${base}_${part}_${ratio.replace(":", "x")}.${ext}`;
 }
 

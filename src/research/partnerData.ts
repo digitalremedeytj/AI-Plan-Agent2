@@ -15,7 +15,10 @@
 // Everything here is pure, shared by the server (extraction, generation) and the browser (review,
 // client view), and tested in partnerData.test.ts.
 
+import type { PartnerChart } from "./partnerCharts";
 import type { CompetitiveLandscape, PartnerAllocationChange } from "./partnerReinforcement";
+import { labelingRules, labelProblem, normalizeLabels, DEFAULT_VERTICALS, type DatasetAudience, type DatasetLabels, type Vertical } from "./datasetLabels";
+import { isPeriodEnd } from "./libraryHealth";
 import { fitLines, rankFacts, shareBudget, type PartnerBrief } from "./factRelevance";
 
 export type PartnerProviderId = "gwi" | "resonate" | "mediaradar" | "statista" | "census" | "other";
@@ -168,6 +171,8 @@ export interface ResearchFact {
   reviewedAt?: string;
   /** Someone changed the extracted wording or figure. */
   edited?: boolean;
+  /** The extracted sentence lacked its figure, so it was appended (statementWithFigure). */
+  figureAdded?: boolean;
 }
 
 /** An uploaded file. The original is kept in the research file store (researchFileStore.ts). */
@@ -198,10 +203,19 @@ export interface ResearchDatasetSummary {
   category: string;
   markets: string[];
   period: string;
+  /** The month the data ends ("2026-07"), when a reviewer set it. Otherwise read from period (libraryHealth.ts). */
+  periodEnd?: string;
   /** Client-safe: what the data measures, without naming whom it was made for. */
   description: string;
   /** Internal only: caveats for reviewers (unreadable pages, worksheets that disagree). Never shown to clients. */
   notes?: string;
+  /** Who it is useful to, its verticals and tags (datasetLabels.ts). Internal only. Absent on older records. */
+  audience?: DatasetAudience;
+  verticals?: string[];
+  tags?: string[];
+  /** Set once a person has confirmed the labels. Until then the research is never suggested. */
+  labelsConfirmedAt?: string;
+  labelsConfirmedBy?: string;
   fileCount: number;
   /** The files' SHA-256s, so a second upload of the same file is caught from the list alone. */
   fileHashes: string[];
@@ -275,6 +289,8 @@ export interface ExtractedDataset {
   notes: string;
   /** The client the material was prepared for, if it names one. */
   preparedFor: string;
+  /** The extractor's proposed labels, for a person to confirm. */
+  labels: DatasetLabels;
   facts: ResearchFact[];
 }
 
@@ -287,6 +303,7 @@ export function normalizeExtraction(
   raw: any,
   files: Array<Pick<ResearchFileRef, "fileName" | "role">>,
   newId: () => string,
+  verticals: Vertical[] = DEFAULT_VERTICALS,
 ): ExtractedDataset {
   const fileNames = files.map((f) => f.fileName);
   const roleByName = new Map(files.map((f) => [nameKey(f.fileName), f.role]));
@@ -299,7 +316,8 @@ export function normalizeExtraction(
   const facts: ResearchFact[] = [];
   for (const item of Array.isArray(raw?.facts) ? raw.facts : []) {
     const figure = text(item?.figure, 60);
-    const statement = statementWithFigure(text(item?.statement, 400), figure);
+    const written = text(item?.statement, 400);
+    const statement = statementWithFigure(written, figure);
     if (statement.length < 12) continue;
     const key = statement.toLowerCase().replace(/[^a-z0-9%$.]/g, "");
     if (seen.has(key)) continue;
@@ -317,6 +335,7 @@ export function normalizeExtraction(
       fileName,
       fromSummary: (roleByName.get(nameKey(fileName)) ?? fileRoleOf(fileName)) === "summary",
       status: "pending",
+      ...(statement !== written ? { figureAdded: true } : {}),
     });
     if (facts.length >= MAX_FACTS_PER_DATASET) break;
   }
@@ -333,6 +352,8 @@ export function normalizeExtraction(
     description: text(raw?.description, 300),
     notes: text(raw?.notes, 600),
     preparedFor: text(raw?.preparedFor, 120),
+    // Whether it is one advertiser's is settled against the final "prepared for", by the caller.
+    labels: normalizeLabels(raw, { advertiserName: "pending", verticals: verticals.filter((v) => !v.retired) }),
     facts,
   };
 }
@@ -342,7 +363,7 @@ function nameKey(name: string): string {
 }
 
 /** The extractor's instructions. Provider reading notes are included so an index is read as one. */
-export function extractionInstructions(files: Array<Pick<ResearchFileRef, "fileName" | "role">>, providerHint: PartnerProviderId | null): string {
+export function extractionInstructions(files: Array<Pick<ResearchFileRef, "fileName" | "role">>, providerHint: PartnerProviderId | null, labeling: { verticals: Vertical[]; tags: string[] } = { verticals: DEFAULT_VERTICALS, tags: [] }, alreadyRead: string[] = []): string {
   const notes = PARTNER_PROVIDERS.filter((p) => p.id !== "other").map((p) => `- ${p.name} (id "${p.id}"): ${p.readingNote}`).join("\n");
   const list = files.map((f) => `- "${f.fileName.replace(/["\n\r]/g, "")}"${f.role === "summary" ? " (a written summary of the data, not the export itself)" : ""}`).join("\n");
   return `You read third-party audience and market research for a media agency and extract its figures as fact cards. A person reviews every card before it is used in a client's media plan, and the plan will credit the data partner by name, so accuracy matters more than volume.
@@ -363,6 +384,9 @@ Read every file (use Python for spreadsheets and Word documents; read PDF pages 
   "markets": ["each market or geography covered, e.g. 'Albany, NY DMA', 'United States'"],
   "period": "when the data was collected or covers, e.g. '2026', 'Sep 2025 - Jul 2026', 'ACS 2020-2024'; '' if the files do not say",
   "description": "one sentence, shown to the client, on what the data measures. No caveats or data-quality remarks, and never the client or agency it was prepared for",
+  "audience": "advertiser" | "vertical" | "any",
+  "verticals": ["vertical ids, see LABELS"],
+  "tags": ["see LABELS"],
   "notes": "caveats for the internal reviewer only: unreadable pages, totals that disagree between sheets, missing sources or periods. '' if none",
   "facts": [
     {
@@ -384,7 +408,13 @@ RULES:
 3. KEEP THE POPULATION AND GEOGRAPHY: a figure for one segment, one market or one ZIP code says so in its statement. Never present a sub-group's figure as the whole audience's.
 4. Statements describe the audience, the market or the competitive landscape. Never name the client or agency the material was prepared for, and leave out recommendations and opinions (\"the brand should...\"): only measured facts.
 5. Prefer the figures most useful to a media plan: audience composition and indexes, media and device habits, values and motivations, market size, household and internet data, competitor spend by channel and month. Up to ${MAX_FACTS_PER_DATASET} facts; skip trivia and repeated figures.
-6. If a file is unreadable or holds no figures, return the facts you could read from the others and say so in "notes".`;
+6. If a file is unreadable or holds no figures, return the facts you could read from the others and say so in "notes".
+${alreadyRead.length > 0 ? `
+ALREADY RECORDED from these files. Do not return these again, however worded; look for useful figures that were missed:
+${alreadyRead.map((s) => `- ${s}`).join("\n")}
+` : ""}
+LABELS (internal, so planners can find this research for other advertisers):
+${labelingRules(labeling.verticals, labeling.tags)}`;
 }
 
 // --- generation: the Partner Data dossier ------------------------------------------------
@@ -406,10 +436,44 @@ export interface PartnerEvidence {
     factCount: number;
   }>;
   factCount: number;
+  /**
+   * The figures the plan was given, so the plan can show which of them it cites (citedFigures.ts).
+   * Absent on plans built before this existed. A share link carries only the cited ones.
+   */
+  figures?: PlanFigure[];
+  /** Fact ids the planner asked the plan to use. Planners only: never on a share link. */
+  pinned?: string[];
   /** Competitor spend from the partner data, every value read from an approved figure. */
   competitive?: CompetitiveLandscape;
+  /** Up to three charts drawn from approved figures (partnerCharts.ts). */
+  charts?: PartnerChart[];
   /** Budget moves the partner data argued for and a planner applied, as the client reads them. */
   allocationChanges?: PartnerAllocationChange[];
+}
+
+/** One approved figure as a plan keeps it: other clients' names removed, nothing about its file. */
+export interface PlanFigure {
+  id: string;
+  datasetId: string;
+  credit: string;
+  statement: string;
+  figure: string;
+  measure: FactMeasure;
+  population: string;
+  geography: string;
+  period: string;
+}
+
+export function toPlanFigure(f: ResearchFact, dataset: ResearchDataset, planAdvertiser: string, providers?: PartnerProvider[]): PlanFigure {
+  const scrub = (s: string) => scrubForAdvertiser(s, dataset.advertiserName, planAdvertiser);
+  return { id: f.id, datasetId: dataset.id, credit: creditForPlan(dataset, planAdvertiser, providers), statement: scrub(f.statement), figure: f.figure, measure: f.measure, population: scrub(f.population), geography: scrub(f.geography), period: scrub(factPeriod(f, dataset)) };
+}
+
+/** More than this and the plan would be written around its pins, not its brief. */
+export const MAX_PINNED_FIGURES = 5;
+
+export function normalizePins(raw: unknown): string[] {
+  return [...new Set((Array.isArray(raw) ? raw : []).filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, MAX_PINNED_FIGURES);
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -419,23 +483,43 @@ const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  * and nothing that names the first client. The extractor is told the same; this is the backstop.
  */
 export function scrubForAdvertiser(value: string, madeFor: string, planAdvertiser: string): string {
-  const name = madeFor.trim();
-  if (!name || toAdvertiserKey(name) === toAdvertiserKey(planAdvertiser)) return value;
-  return value.replace(new RegExp(`\\b${escapeRegExp(name)}(?:'s)?\\b`, "gi"), "the brand");
+  const name = withoutCompanySuffix(madeFor);
+  if (!name) return value;
+  // Lookarounds, not \b: a name can end in a character \b does not see ("Yahoo!").
+  const pattern = `(?<!\\w)${escapeRegExp(name).replace(/\s+/g, "\\s+")}(?!\\w)`;
+  // The plan's own advertiser, or a brand of theirs ("Verizon" research in a Verizon Fios plan).
+  if (new RegExp(pattern, "i").test(withoutCompanySuffix(planAdvertiser))) return value;
+  return value.replace(new RegExp(`${pattern}${COMPANY_SUFFIX}(?:['’]s(?!\\w))?`, "gi"), "the brand");
 }
+
+const COMPANY_SUFFIX = "(?:,?\\s+(?:inc|llc|ltd|corp|co)\\b\\.?)?";
+/** "Acme, Inc." -> "Acme": the data usually writes the name without it. */
+const withoutCompanySuffix = (name: string) => name.trim().replace(new RegExp(`(\\w.*?)${COMPANY_SUFFIX}$`, "i"), "$1").trim();
 
 /** How the plan credits a dataset: its own label (e.g. "AGA via Statista") or the provider's name. */
 export function creditFor(dataset: Pick<ResearchDatasetSummary, "provider" | "providerLabel">, providers: PartnerProvider[] = PARTNER_PROVIDERS): string {
   return dataset.providerLabel.trim() || providerById(dataset.provider, providers).name;
 }
 
-function factLine(fact: ResearchFact, credit: string, scrub: (s: string) => string): string {
+/**
+ * The credit as another client's plan may show it. A label written for the first client ("Gateway
+ * Fiber study via Resonate") would name them, so the partner's own name is used instead.
+ */
+export function creditForPlan(dataset: Pick<ResearchDatasetSummary, "provider" | "providerLabel" | "advertiserName">, planAdvertiser: string, providers: PartnerProvider[] = PARTNER_PROVIDERS): string {
+  const credit = creditFor(dataset, providers);
+  return scrubForAdvertiser(credit, dataset.advertiserName, planAdvertiser) === credit ? credit : providerById(dataset.provider, providers).name;
+}
+
+/** A fact's period, or the upload's when the figure has none of its own. */
+export const factPeriod = (fact: Pick<ResearchFact, "period">, dataset: Pick<ResearchDatasetSummary, "period">) => clientPeriod(fact.period) || clientPeriod(dataset.period);
+
+function factLine(fact: ResearchFact, period: string, credit: string, scrub: (s: string) => string): string {
   const qualifiers = [
     `source: ${credit}`,
     `measure: ${FACT_MEASURE_LABELS[fact.measure].toLowerCase()}`,
     fact.population && `population: ${scrub(fact.population)}`,
-    fact.geography && `geography: ${fact.geography}`,
-    fact.period && `period: ${fact.period}`,
+    fact.geography && `geography: ${scrub(fact.geography)}`,
+    period && `period: ${scrub(period)}`,
     fact.fromSummary && "from a written summary of the data",
   ].filter(Boolean);
   return `- ${scrub(fact.statement)} (${qualifiers.join("; ")})`;
@@ -448,7 +532,7 @@ export interface PartnerLeftOut {
   used: number;
   approved: number;
   /** The figures left out, most relevant first. */
-  statements: string[];
+  figures: PlanFigure[];
 }
 
 const DOSSIER_INTRO = "LICENSED PARTNER RESEARCH. Every line below is a figure a person checked against the partner's own data. It is the strongest evidence this plan has: prefer it to web research, and where the two disagree, use the partner figure.";
@@ -460,50 +544,64 @@ const HEADER_MARKETS = 10;
  * The approved facts of the chosen datasets as one research dossier, plus what the client view
  * shows about them and what was left out. Null when nothing chosen has an approved fact. Datasets
  * share the character budget, so one large export cannot crowd out the rest, and each fills its
- * share with the figures most relevant to the brief.
+ * share with the figures most relevant to the brief. Pinned figures come first and always fit:
+ * their room is set aside before the rest is shared out.
  */
 export function buildPartnerDossier(
   datasets: ResearchDataset[],
-  options: { advertiserName: string; brief?: PartnerBrief; providers?: PartnerProvider[]; now?: string; maxChars?: number },
-): { dossier: { label: string; text: string }; evidence: PartnerEvidence; leftOut: PartnerLeftOut[] } | null {
+  options: { advertiserName: string; brief?: PartnerBrief; providers?: PartnerProvider[]; now?: string; maxChars?: number; pinned?: string[] },
+): { dossier: { label: string; text: string }; evidence: PartnerEvidence; leftOut: PartnerLeftOut[]; droppedPins: number } | null {
   const providers = options.providers ?? PARTNER_PROVIDERS;
   const usable = datasets
     .filter((d) => !d.archived)
     .map((d) => ({ dataset: d, facts: d.facts.filter((f) => f.status === "approved") }))
     .filter((d) => d.facts.length > 0);
   if (usable.length === 0) return null;
+  const pins = normalizePins(options.pinned);
+  const isPinned = (fact: ResearchFact) => pins.includes(fact.id);
 
   const drafts = usable.map(({ dataset, facts }) => {
     const scrub = (s: string) => scrubForAdvertiser(s, dataset.advertiserName, options.advertiserName);
-    const credit = creditFor(dataset, providers);
-    const ranked = rankFacts(facts, dataset, options.brief);
-    const markets = dataset.markets.length > HEADER_MARKETS ? `${dataset.markets.slice(0, HEADER_MARKETS).join(", ")} +${dataset.markets.length - HEADER_MARKETS} more` : dataset.markets.join(", ");
-    const header = `=== ${credit}: ${scrub(dataset.description) || providerById(dataset.provider, providers).description}${markets ? ` | markets: ${markets}` : ""}${clientPeriod(dataset.period) ? ` | period: ${clientPeriod(dataset.period)}` : ""} ===`;
-    const lines = ranked.map((fact) => factLine(fact, credit, scrub));
-    return { dataset, scrub, credit, ranked, header, lines };
+    const credit = creditForPlan(dataset, options.advertiserName, providers);
+    const byRelevance = rankFacts(facts, dataset, options.brief);
+    const ranked = [...byRelevance.filter(isPinned), ...byRelevance.filter((f) => !isPinned(f))];
+    const marketNames = dataset.markets.map(scrub);
+    const markets = marketNames.length > HEADER_MARKETS ? `${marketNames.slice(0, HEADER_MARKETS).join(", ")} +${marketNames.length - HEADER_MARKETS} more` : marketNames.join(", ");
+    const period = scrub(clientPeriod(dataset.period));
+    const header = `=== ${credit}: ${scrub(dataset.description) || providerById(dataset.provider, providers).description}${markets ? ` | markets: ${markets}` : ""}${period ? ` | period: ${period}` : ""} ===`;
+    const lines = ranked.map((fact) => factLine(fact, factPeriod(fact, dataset), credit, scrub));
+    const figures = ranked.map((f) => toPlanFigure(f, dataset, options.advertiserName, providers));
+    return { dataset, scrub, credit, figures, marketNames, period, header, lines };
   });
   const needs = drafts.map((d) => d.lines.reduce((sum, line) => sum + line.length + 1, d.header.length + SECTION_BREAK.length));
-  const shares = shareBudget(needs, (options.maxChars ?? DOSSIER_CHARS) - DOSSIER_INTRO.length);
+  const reserved = drafts.map((d) => {
+    const count = d.figures.filter((f) => pins.includes(f.id)).length;
+    return count ? d.lines.slice(0, count).reduce((sum, line) => sum + line.length + 1, d.header.length + SECTION_BREAK.length) : 0;
+  });
+  const room = (options.maxChars ?? DOSSIER_CHARS) - DOSSIER_INTRO.length - reserved.reduce((sum, n) => sum + n, 0);
+  const shares = shareBudget(needs.map((need, i) => need - reserved[i]), room).map((share, i) => share + reserved[i]);
 
   const sections: string[] = [];
   const used: PartnerEvidence["datasets"] = [];
   const leftOut: PartnerLeftOut[] = [];
-  for (const [i, { dataset, scrub, credit, ranked, header, lines }] of drafts.entries()) {
+  const given: PlanFigure[] = [];
+  for (const [i, { dataset, scrub, credit, figures, marketNames, period, header, lines }] of drafts.entries()) {
     const { text: section, kept } = fitLines(header, lines, shares[i] - SECTION_BREAK.length);
     const count = kept.length;
-    if (count < ranked.length) {
+    if (count < figures.length) {
       const keptSet = new Set(kept);
-      leftOut.push({ datasetId: dataset.id, credit, used: count, approved: ranked.length, statements: ranked.filter((_, j) => !keptSet.has(j)).map((f) => scrub(f.statement)) });
+      leftOut.push({ datasetId: dataset.id, credit, used: count, approved: figures.length, figures: figures.filter((_, j) => !keptSet.has(j)) });
     }
     if (count === 0) continue;
+    given.push(...kept.map((j) => figures[j]));
     sections.push(section);
     used.push({
       id: dataset.id,
       provider: dataset.provider,
       providerLabel: credit,
       description: scrub(dataset.description) || providerById(dataset.provider, providers).description,
-      markets: dataset.markets,
-      period: clientPeriod(dataset.period),
+      markets: marketNames,
+      period,
       factCount: count,
     });
   }
@@ -511,6 +609,7 @@ export function buildPartnerDossier(
 
   const providerIds = [...new Set(used.map((d) => d.provider))];
   const text = [DOSSIER_INTRO, ...sections].join(SECTION_BREAK);
+  const pinned = pins.filter((id) => given.some((f) => f.id === id));
   return {
     dossier: { label: PARTNER_DOSSIER_LABEL, text },
     evidence: {
@@ -520,9 +619,12 @@ export function buildPartnerDossier(
         return { id: p.id, name: p.name, description: p.description, logoUrl: p.logoUrl, color: p.color, kind: p.kind };
       }),
       datasets: used,
-      factCount: used.reduce((sum, d) => sum + d.factCount, 0),
+      factCount: given.length,
+      figures: given,
+      ...(pinned.length ? { pinned } : {}),
     },
     leftOut,
+    droppedPins: pins.length - pinned.length,
   };
 }
 
@@ -565,21 +667,30 @@ export const PARTNER_DATA_RULES = `PARTNER DATA RULES (the plan is shown to the 
 3. A chart value taken from it: copy the figure exactly, set isModeled false, and make the point's source the partner's credit and period, e.g. "GWI (2026)" or "U.S. Census Bureau, ACS 2024".
 4. Every evidence rule applies: keep each figure's measure (index vs share vs spend), population, geography and period exactly as its line states.`;
 
+/** The partner rules for one plan's writers, naming the figures its planner pinned. */
+export function partnerRulesFor(evidence: Pick<PartnerEvidence, "figures" | "pinned"> | null | undefined): string {
+  const pinned = (evidence?.figures || []).filter((f) => evidence?.pinned?.includes(f.id));
+  if (pinned.length === 0) return PARTNER_DATA_RULES;
+  return `${PARTNER_DATA_RULES}
+5. The planner asked for these figures to appear in the plan. Use each one once where it fits the point being made, with its partner named and the figure copied exactly. Leave one out rather than force it into a point it does not support, and never mention that it was requested:
+${pinned.map((f) => `- ${f.statement} (source: ${f.credit})`).join("\n")}`;
+}
+
 /** The source-registry entries for the partners a plan used, listed ahead of web sources. */
 export function partnerSources(evidence: PartnerEvidence | null | undefined): Array<{ name: string; url: string; supportedClaims: string; tier: string; usageType: string }> {
   if (!evidence) return [];
-  const byCredit = new Map<string, { kind: PartnerProvider["kind"]; descriptions: string[]; facts: number }>();
+  const byCredit = new Map<string, { kind: PartnerProvider["kind"]; descriptions: string[] }>();
   for (const d of evidence.datasets) {
     const kind = evidence.providers.find((p) => p.id === d.provider)?.kind ?? "licensed";
-    const entry = byCredit.get(d.providerLabel) ?? { kind, descriptions: [], facts: 0 };
+    const entry = byCredit.get(d.providerLabel) ?? { kind, descriptions: [] };
     entry.descriptions.push(`${d.description}${d.markets.length ? ` (${d.markets.slice(0, 6).join(", ")}${d.markets.length > 6 ? ", ..." : ""})` : ""}`);
-    entry.facts += d.factCount;
     byCredit.set(d.providerLabel, entry);
   }
   return [...byCredit.entries()].map(([name, entry]) => ({
     name,
     url: "",
-    supportedClaims: `${entry.descriptions.join(" ")} ${entry.facts} verified data point${entry.facts === 1 ? "" : "s"} used in this plan.`.trim(),
+    // How many figures a plan cites changes as it is edited, so this saved text states no count.
+    supportedClaims: entry.descriptions.join(" ").trim(),
     tier: entry.kind === "government" ? PARTNER_GOVERNMENT_TIER : PARTNER_LICENSED_TIER,
     usageType: "Primary Source",
   }));
@@ -610,7 +721,7 @@ export function partnerForSource(source: unknown, evidence: PartnerEvidence | nu
 
 // --- review edits ------------------------------------------------------------------------
 
-export type DatasetMetadata = Pick<ResearchDataset, "title" | "provider" | "providerLabel" | "advertiserName" | "category" | "markets" | "period" | "description" | "notes">;
+export type DatasetMetadata = Pick<ResearchDataset, "title" | "provider" | "providerLabel" | "advertiserName" | "category" | "markets" | "period" | "periodEnd" | "description" | "notes" | "audience" | "verticals" | "tags" | "labelsConfirmedAt" | "labelsConfirmedBy">;
 
 const FACT_TEXT_FIELDS = ["statement", "figure", "population", "geography", "period"] as const;
 
@@ -624,6 +735,7 @@ export function applyDatasetEdit(
   edit: any,
   actor: string,
   now: string,
+  verticals: Vertical[] = DEFAULT_VERTICALS,
 ): DatasetMetadata & { facts: ResearchFact[] } {
   const str = (value: unknown, fallback: string, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : fallback);
   const edits = new Map<string, any>((Array.isArray(edit?.facts) ? edit.facts : []).filter((f: any) => typeof f?.id === "string").map((f: any) => [f.id, f]));
@@ -635,6 +747,8 @@ export function applyDatasetEdit(
     if (next.statement.length < 12) next.statement = fact.statement;
     if (typeof change.measure === "string" && (FACT_MEASURES as string[]).includes(change.measure)) next.measure = change.measure;
     if (FACT_TEXT_FIELDS.some((field) => next[field] !== fact[field]) || next.measure !== fact.measure) next.edited = true;
+    // Someone has since rewritten the sentence, so the figure in it is theirs.
+    if (next.statement !== fact.statement) delete next.figureAdded;
     const status = ["pending", "approved", "rejected"].includes(change.status) ? (change.status as FactStatus) : fact.status;
     if (status !== fact.status || next.edited !== fact.edited) {
       next.status = status;
@@ -643,14 +757,29 @@ export function applyDatasetEdit(
     }
     return next;
   });
+  const advertiserName = str(edit?.advertiserName, existing.advertiserName, 120);
+  const labels = normalizeLabels(
+    { audience: edit?.audience ?? existing.audience, verticals: edit?.verticals ?? existing.verticals, tags: edit?.tags ?? existing.tags },
+    { advertiserName, verticals },
+  );
+  const confirming = edit?.confirmLabels === true && labelProblem({ ...labels, advertiserName }) === null;
   return {
+    ...labels,
+    // Confirmed stays confirmed unless the edit leaves the labels incomplete.
+    ...(confirming
+      ? { labelsConfirmedAt: now, labelsConfirmedBy: actor }
+      : existing.labelsConfirmedAt && labelProblem({ ...labels, advertiserName }) === null
+        ? { labelsConfirmedAt: existing.labelsConfirmedAt, labelsConfirmedBy: existing.labelsConfirmedBy }
+        : {}),
     title: str(edit?.title, existing.title, 160) || existing.title,
     provider: isPartnerProviderId(edit?.provider) ? edit.provider : existing.provider,
     providerLabel: str(edit?.providerLabel, existing.providerLabel, 120),
-    advertiserName: str(edit?.advertiserName, existing.advertiserName, 120),
+    advertiserName,
     category: str(edit?.category, existing.category, 80),
     markets: Array.isArray(edit?.markets) ? edit.markets.map((m: unknown) => str(m, "", 60)).filter(Boolean).slice(0, 30) : existing.markets,
     period: str(edit?.period, existing.period, 60),
+    // An empty string goes back to the date the period gives.
+    ...(isPeriodEnd(edit?.periodEnd) ? { periodEnd: edit.periodEnd } : edit?.periodEnd === "" || !existing.periodEnd ? {} : { periodEnd: existing.periodEnd }),
     description: str(edit?.description, existing.description, 300),
     notes: str(edit?.notes, existing.notes ?? "", 600),
     facts,
