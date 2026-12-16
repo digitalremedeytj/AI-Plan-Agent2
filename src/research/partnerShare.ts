@@ -20,7 +20,11 @@ export function withoutInternalResearch<T extends Record<string, any>>(profile: 
   const evidence = profile.partnerEvidence as PartnerEvidence | undefined;
   if (evidence) {
     const hidden = new Set<string>(Array.isArray(profile.hiddenSections) ? profile.hiddenSections : []);
-    const { competitive, charts: _charts, pinned: _pinned, ...given } = evidence;
+    const { competitive, charts: _charts, pinned: _pinned, allocationChanges, ...kept } = evidence;
+    // Who applied a budget move is for the team; the client reads only what moved and why.
+    const given: PartnerEvidence = allocationChanges
+      ? { ...kept, allocationChanges: allocationChanges.map(({ by: _by, ...change }) => change) }
+      : kept;
     const charts = clientCharts(profile);
     const use = figureUse(profile);
     const rest: PartnerEvidence = use

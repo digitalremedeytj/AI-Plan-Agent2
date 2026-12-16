@@ -498,7 +498,8 @@ export interface PartnerAllocationChange {
   reason: string;
   credits: string[];
   appliedAt: string;
-  by: string;
+  /** Who applied it. For the team: never on a share link. */
+  by?: string;
 }
 
 // ---- The narrative, rewritten with the partner data ----
