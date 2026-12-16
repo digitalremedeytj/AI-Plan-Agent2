@@ -10,6 +10,7 @@ Audience Profile Builder generates high-quality, media-planning-ready consumer a
 
 - **Hybrid Input Channels**: Generate strategic profiles using direct audience queries (e.g., *"Luxury Travelers in the US"*) or from brand URLs (e.g., *"https://www.razer.com"*).
 - **Google Search Grounding**: Integrates live Google Search grounding to retrieve real, citable industry reports (from MRI-Simmons, Statista, eMarketer, GWI, Nielsen, and other authoritative Tier 1 & Tier 2 sources).
+- **Partner Research**: Upload licensed data from GWI, Resonate, MediaRadar, Statista or the Census, approve its figures, and the plan cites them by partner name, with charts, slides and a competitor spend panel.
 - **Interactive Metric Dashboards**: Renders native, high-fidelity responsive charts for domains reach, device platform splits, age distribution, gender skews, household income ranges, and weekly/hourly activation timelines.
 - **Transparency-First Data Tables**: All charts support a toggleable "View Data Table" mode showing the raw data points and source attributions.
 - **Professional Markdown Exports**: Download complete, formal multi-page agency-style media plan reports with a single click.
@@ -109,6 +110,17 @@ shared and will be lost on the next redeploy.
 
 See [documentation/SHARED_PLANS_AND_SETTINGS.md](documentation/SHARED_PLANS_AND_SETTINGS.md)
 for the architecture, the API, and the one-time GCP setup steps.
+
+---
+
+## Documentation
+
+How to use the app is in the app itself: open the menu and choose **Help**. For developers:
+
+- [PARTNER_RESEARCH_GUIDE.md](documentation/PARTNER_RESEARCH_GUIDE.md): how partner research works
+- [SHARED_PLANS_AND_SETTINGS.md](documentation/SHARED_PLANS_AND_SETTINGS.md): storage, sign-in and deployment
+- [CHANNEL_STRATEGY_TECHNICAL_GUIDE.md](documentation/CHANNEL_STRATEGY_TECHNICAL_GUIDE.md): the media mix engine
+- [ANALYTICS.md](documentation/ANALYTICS.md): usage events and the dashboard
 
 ---
 

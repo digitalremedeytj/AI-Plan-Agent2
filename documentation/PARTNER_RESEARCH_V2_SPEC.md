@@ -1,8 +1,11 @@
 # Partner Research v2: Spec
 
-**Build status (2026-12-15):** Phases 0, 1, 2, 4 and 5 are built. Remaining: 3. One rule was settled while building: when a dataset has subject tags, they decide its topic match and the free-text topic is ignored ("Commercial gaming" was matching video game brands).
+**Status: approved and built 2026-12-15.** This is the record of what was decided and why. For how it
+works now, see [PARTNER_RESEARCH_GUIDE.md](PARTNER_RESEARCH_GUIDE.md). Boxes still unticked below have
+no recorded check; they are listed in [HANDOFF_PARTNER_RESEARCH.md](HANDOFF_PARTNER_RESEARCH.md).
 
-**Status: approved 2026-12-15. All phases are built and ship in one release; the order is in [section 10](#10-build-order).**
+One rule was settled while building phase 1: when a dataset has subject tags, they decide its topic
+match and the free-text topic is ignored ("Commercial gaming" was matching video game brands).
 
 Partner research turns licensed files (GWI, Resonate, MediaRadar, Statista, Census) into figures a
 person approves, and plans cite those figures with the partner's name on them. This spec covers
@@ -88,9 +91,9 @@ but anyone with the link can read it in the browser's developer tools. That incl
 Also change the "No approved figures" notice to name the partner, not the title.
 
 **Done when**
-- [ ] A share response for a plan with partner research contains no research text, internal notices
+- [x] A share response for a plan with partner research contains no research text, internal notices
       or dataset titles.
-- [ ] Hidden partner sections are absent from the response, not just the page.
+- [x] Hidden partner sections are absent from the response, not just the page.
 - [ ] The share page looks the same as before, including chart badges.
 
 ---
@@ -286,11 +289,11 @@ field not added to both is dropped on the next save. The upload reader (`extract
 `normalizeExtraction`) also needs to return the proposed labels.
 
 ### 4.9 Done when
-- [ ] Every row of the 4.5 table passes as a test.
-- [ ] A label survives an edit, an archive and a conflicting save.
-- [ ] Renaming a vertical updates it everywhere; retiring one breaks nothing.
+- [x] Every row of the 4.5 table passes as a test.
+- [x] A label survives an edit, an archive and a conflicting save.
+- [x] Renaming a vertical updates it everywhere; retiring one breaks nothing.
 - [ ] The brief's vertical survives generate, reload, regenerate and clone.
-- [ ] Verticals and tags never appear in a share response or export.
+- [x] Verticals and tags never appear in a share response or export.
 
 ---
 

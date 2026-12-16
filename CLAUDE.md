@@ -126,7 +126,9 @@ src/components/help/    The in-app Help drawer. One guide per tab, listed in Hel
                         button names, so renaming a button or changing how a feature works means
                         updating its guide too.
 documentation/          Technical guides. SHARED_PLANS_AND_SETTINGS.md is the
-                        storage/auth reference.
+                        storage/auth reference. PARTNER_RESEARCH_GUIDE.md is the one for partner
+                        research: read its "Rules to keep" before changing that code.
+                        HANDOFF_PARTNER_RESEARCH.md lists what is still untested or undecided.
 ```
 
 `server.ts` and `App.tsx` are large by design of the original codebase. Prefer extending

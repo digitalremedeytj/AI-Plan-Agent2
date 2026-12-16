@@ -77,6 +77,9 @@ resolve on deploy.
 | `settings/current` | the live planning settings and their revision number |
 | `settings_revisions/{n}` | immutable settings history, referenced by each plan |
 | `publishers/current` | the live CTV publisher list |
+| `research_datasets/{id}` | one partner research upload each, with its figures (see PARTNER_RESEARCH_GUIDE.md) |
+| `partner_providers/current` | partner logos and descriptions |
+| `partner_providers/verticals` | the list of verticals that research and briefs are labeled with |
 | `scout_logs/{id}` | one ScoutAI question and answer each, as `body` (JSON string) plus filter fields; expires via TTL on `expireAt` (see ANALYTICS.md) |
 
 Payloads are stored as a **JSON string**, not a Firestore map. That sidesteps Firestore's
@@ -103,7 +106,7 @@ Because there is no "unsaved" state to back out of, every write path checkpoints
 (`src/storage/planHistory.ts`). A checkpoint holds the plan as it stood *before* that write:
 
 - `editing`: at most one per 15 minutes of saves.
-- `scout`, `qa_fixes`, `recap`, `restore`: always, before those bigger changes.
+- `scout`, `qa_fixes`, `recap`, `restore`, `partner_research`: always, before those bigger changes.
 - `original`: the plan as generation or its first save created it.
 
 The oldest checkpoint and the newest 20 are kept; the rest are deleted (checkpoints are the one
@@ -146,6 +149,9 @@ All routes require a session cookie except `/api/health` and `/api/auth/*`.
 | `POST` | `/api/settings/reset` | **admin only** |
 | `GET`/`PUT` | `/api/ctv-publishers` | read: any user; write: **admin only** |
 | `POST` | `/api/ctv-publishers/upload-logo` | **admin only**; returns a data URL (see below) |
+
+Partner research routes (`/api/research/*` and `/api/plans/:id/partner-research/*`) are listed in
+[PARTNER_RESEARCH_GUIDE.md](PARTNER_RESEARCH_GUIDE.md#api).
 
 ### Identity and roles
 
