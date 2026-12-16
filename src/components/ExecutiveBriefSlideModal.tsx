@@ -33,7 +33,7 @@ import {
   type BriefSlideVariant,
   type ProofreadResult,
 } from '../research/executiveBriefSlides';
-import { ASPECT_RATIO_OPTIONS, type SlideAspectRatio } from './PersonaSlideExportModal';
+import { ASPECT_RATIO_OPTIONS, type SlideAspectRatio } from './SlideStudioModal';
 
 interface GeneratedBriefSlide {
   specId: string;

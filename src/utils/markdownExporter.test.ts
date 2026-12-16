@@ -92,3 +92,13 @@ test("data partner sections hidden from the client stay out of the export", () =
   const md = exportProfileToMarkdown(profile({ partnerEvidence, hiddenSections: [...OTHERS, "dataPartners", "competitiveLandscape"] }), false, false);
   assert.doesNotMatch(md, /Data Partners|Competitive Landscape/);
 });
+
+test("each persona lists its own segments, counted from its place in the plan even after a hidden one", () => {
+  const persona = (name: string, extra = {}) => ({ name, age: "30", gender: "Balanced", income: "$80k", watch: "W", browse: "B", buy: "Y", narrative: "N", ...extra });
+  const segment = (name: string, personaIndices: number[]) => ({ id: name, name, dimension: "Behavioral", justification: "Fits.", personaIndices, source: "ScoutAI" });
+  const md = (hiddenSections: string[]) => exportProfileToMarkdown(profile({
+    hiddenSections, personas: [persona("Ava", { hiddenFromShare: true }), persona("Ben")], segmentRecommendations: [segment("Ava's", [0]), segment("Ben's", [1])],
+  }), false, false);
+  assert.match(md(OTHERS.filter((s) => s !== "personas" && s !== "segments")), /### Persona 1: Ben[\s\S]*\*\*Segments to target\*\*: Ben's\n/);
+  assert.doesNotMatch(md(OTHERS.filter((s) => s !== "personas")), /Segments to target/);
+});

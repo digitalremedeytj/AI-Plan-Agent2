@@ -103,7 +103,7 @@ import { PartnerChartsPanel } from "./components/PartnerChartsPanel";
 import { figureUse } from "./research/citedFigures";
 import type { PartnerChart } from "./research/partnerCharts";
 import { clientHighlights, mergePlanHighlights, withPlanHighlights, type PartnerHighlight } from "./research/planHighlights";
-import { clientReach, hasTwoPartSummary, summariesNeedUpdate } from "./research/personaSummary";
+import { summariesNeedUpdate } from "./research/personaSummary";
 import { PersonaSummary } from "./components/PersonaSummary";
 import { keepProof, mergeProof, personaItem, placeProof, type PartnerProof, type PlacedProof } from "./research/partnerProof";
 import { ProofLine } from "./components/ProofLine";
@@ -126,7 +126,8 @@ import { CtvPublishersModal } from "./components/CtvPublishersModal";
 import { CtvPublisherCard } from "./components/CtvPublisherCard";
 import { CtvSlideExportView } from "./components/CtvSlideExportView";
 import { CtvExportDropdown } from "./components/CtvExportDropdown";
-import { PersonaSlideExportModal } from "./components/PersonaSlideExportModal";
+import { SlideStudioModal } from "./components/SlideStudioModal";
+import { PersonaSlidesExportModal } from "./components/PersonaSlidesExportModal";
 import { clearPlanSlides, movePlanSlides, UNSAVED_PLAN_SLIDE_KEY } from "./utils/planSlideStore";
 import { PersonaAvatarModal } from "./components/PersonaAvatarModal";
 import { HEADSHOT_PX, HEADSHOT_QUALITY, THUMBNAIL_PX, THUMBNAIL_QUALITY, activeHeadshotStyle, latestPhotoVersion, settleAvatarHistory } from "./components/personaHeadshots";
@@ -2023,12 +2024,14 @@ export default function App() {
 
   // Presentation AI Slide Studio (gpt-image-2.5-sunburst) Modal State
   const [isSlideStudioOpen, setIsSlideStudioOpen] = useState(false);
-  const [slideStudioSection, setSlideStudioSection] = useState<'personas' | 'channels' | 'segments'>('personas');
+  const [slideStudioSection, setSlideStudioSection] = useState<'channels' | 'segments'>('channels');
 
-  const handleOpenSlideStudio = (section: 'personas' | 'channels' | 'segments' = 'personas') => {
+  const handleOpenSlideStudio = (section: 'channels' | 'segments') => {
     setSlideStudioSection(section);
     setIsSlideStudioOpen(true);
   };
+
+  const [isPersonaSlidesOpen, setIsPersonaSlidesOpen] = useState(false);
 
   // CTV Publishers 16:9 Slide Export State
   const [isExportingCtvSlide, setIsExportingCtvSlide] = useState(false);
@@ -7735,10 +7738,10 @@ export default function App() {
                             <button
                               type="button"
                               id="btn-open-persona-slide-studio"
-                              onClick={() => handleOpenSlideStudio('personas')}
+                              onClick={() => setIsPersonaSlidesOpen(true)}
                               className="p-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/90 rounded-lg inline-flex items-center justify-center cursor-pointer transition-all shadow-2xs hover:shadow-xs active:scale-[0.98]"
-                              title="Export Presentation Slide (16:9)"
-                              aria-label="Export Presentation Slide"
+                              title="Export persona slides"
+                              aria-label="Export persona slides"
                             >
                               <Download className="w-4 h-4 text-indigo-600" />
                             </button>
@@ -10662,16 +10665,26 @@ export default function App() {
           readOnly={isShareView}
         />
       )}
+      {isPersonaSlidesOpen && profileData && (
+        <PersonaSlidesExportModal
+          profile={profileData}
+          advertiserName={advertiserName}
+          uploadedPlan={briefMode === "upload" || (profileData.personas ?? []).some((p) => p.sourceType === "RFP") || planOptions.some((p) => p.selected)}
+          updateFirst={Boolean(activeSavedId) && summariesNeedUpdate(profileData)}
+          isShareView={isShareView}
+          onClose={() => setIsPersonaSlidesOpen(false)}
+          onExported={trackExport}
+        />
+      )}
       {/* Presentation AI Slide Studio (gpt-image-2.5-sunburst) Export Modal */}
       {profileData && (
-        <PersonaSlideExportModal
+        <SlideStudioModal
           // Remounted per plan so nothing from the previous plan's studio carries over.
           key={slidePlanKey}
           planKey={slidePlanKey}
           isOpen={isSlideStudioOpen}
           onClose={() => setIsSlideStudioOpen(false)}
           initialSection={slideStudioSection}
-          personas={(profileData.personas || []).map((p) => (hasTwoPartSummary(p) ? { ...p, reach: clientReach(p, profileData) } : p))}
           segments={profileData.segmentRecommendations || []}
           channelStrategy={profileData.channelStrategy}
           mediaPlan={profileData.channelStrategy?.mediaPlan}

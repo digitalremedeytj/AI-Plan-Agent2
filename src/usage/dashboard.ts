@@ -46,6 +46,12 @@ const EXPORT_TYPE_LABELS: Record<string, string> = {
   "export:recap_slide": "Campaign recap slide",
   "export:ctv_slide_detailed": "CTV publisher slide (detailed)",
   "export:ctv_slide_basic": "CTV publisher slide (basic)",
+  "export:personas_slide_all": "Persona slide (all personas)",
+  "export:personas_slide_one": "Persona slide (one persona)",
+  "export:personas_copy_all": "Persona slide, copied (all personas)",
+  "export:personas_copy_one": "Persona slide, copied (one persona)",
+  "export:personas_pdf": "Persona slides PDF",
+  // Until December 2026, when persona slides were drawn by an image model.
   "slide_generate:personas": "AI slide: personas",
   "slide_generate:channels": "AI slide: channels",
   "slide_generate:segments": "AI slide: segments",

@@ -11,6 +11,7 @@ import { captionBeside } from "../research/partnerHighlights";
 import { clientHighlights } from "../research/planHighlights";
 import { personaItem, placeProof } from "../research/partnerProof";
 import { clientReach, hasTwoPartSummary } from "../research/personaSummary";
+import { segmentsForPersona } from "../research/personaSlides";
 import { publisherKey } from "../qa/publisherSelection";
 import { competitiveHighlights, formatSpend } from "../research/partnerReinforcement";
 
@@ -122,13 +123,17 @@ export function exportProfileToMarkdown(
     if (profile.expansionReachPercent) {
       markdown += `> **ScoutAI Expansion Audience Note**: Personas marked ScoutAI are recommended expansion audiences, estimated to increase addressable reach by approximately ${profile.expansionReachPercent}%.\n\n`;
     }
-    profile.personas.filter(isPersonaShared).forEach((persona, idx) => {
+    // Segments name personas by position, so the position is taken before hidden ones are left out.
+    profile.personas.map((persona, position) => ({ persona, position })).filter(({ persona }) => isPersonaShared(persona)).forEach(({ persona, position }, idx) => {
       const label = persona.sourceType ? ` [${persona.sourceType}]` : "";
       markdown += `### Persona ${idx + 1}: ${persona.name}${label}\n`;
       markdown += `- **Demographics**: Age ${persona.age} | ${persona.gender} | Income ${persona.income}\n`;
       markdown += `- **Media consumption (Watch)**: ${persona.watch}\n`;
       markdown += `- **Online activities (Browse)**: ${persona.browse}\n`;
-      markdown += `- **Shopping behaviors (Buy)**: ${persona.buy}\n\n`;
+      markdown += `- **Shopping behaviors (Buy)**: ${persona.buy}\n`;
+      const segments = hidden.has("segments") ? [] : segmentsForPersona(profile.segmentRecommendations, position);
+      if (segments.length > 0) markdown += `- **Segments to target**: ${segments.map((s) => s.name).join("; ")}\n`;
+      markdown += "\n";
       if (hasTwoPartSummary(persona)) {
         const reach = clientReach(persona, profile);
         markdown += `**What drives them**: ${persona.narrative}\n\n`;

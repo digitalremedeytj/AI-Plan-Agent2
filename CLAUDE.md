@@ -87,7 +87,8 @@ src/research/           Crawl, Brief of Record (the audience every step is built
                         citation-pool filter, segment recommendations, planNarrative
                         (the narrative, written last against the settled plan), personaSummary (the two parts at the end of a
                         persona card: what drives them, and how the plan reaches them, which is checked
-                        against the plan each time it is shown), and
+                        against the plan each time it is shown), personaSlides (what each persona slide
+                        shows; drawn by code in components/PersonaSlides, never by an image model), and
                         executiveBrief (the post-delivery executive summary: plan snapshot,
                         fingerprint for the out-of-date badge, fact guards, hand edits),
                         partnerData (licensed partner research: GWI, Resonate, MediaRadar,

@@ -8,7 +8,7 @@ import { fitLogo } from "../utils/logoFit";
 import { useTrimmedLogo } from "./useTrimmedLogo";
 
 // The Data Partners slides, drawn as layout and captured to PNG or PDF. They follow the same brand
-// guide as the persona slides (server.ts, /api/personas/generate-slide): teal #0e8f86, deep teal
+// guide as the persona slides (PersonaSlides.tsx, which shares these styles): teal #0e8f86, deep teal
 // #0e3b42 surfaces, indigo #6b63e6, a little lime #a6cf56, body text #0c1e24, Lexend throughout,
 // uppercase eyebrows at 0.08em, a white canvas holding only cards (no slide title, footer or
 // company logo, which the deck supplies). The partners' own logos are content, so they stay.
@@ -70,13 +70,13 @@ interface Ctx {
   u: number;
 }
 
-const eyebrow = (u: number, color: string = SLIDE.teal): React.CSSProperties => ({
+export const eyebrow = (u: number, color: string = SLIDE.teal): React.CSSProperties => ({
   fontSize: 15 * u, fontWeight: 600, letterSpacing: "0.08em", textTransform: "uppercase", color, lineHeight: 1.2,
 });
-const headline = (u: number, size: number, color: string = SLIDE.ink): React.CSSProperties => ({
+export const headline = (u: number, size: number, color: string = SLIDE.ink): React.CSSProperties => ({
   fontSize: size * u, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.05, color, margin: 0,
 });
-const card = (u: number, extra: React.CSSProperties = {}): React.CSSProperties => ({
+export const card = (u: number, extra: React.CSSProperties = {}): React.CSSProperties => ({
   background: SLIDE.card, border: `1px solid ${SLIDE.border}`, borderRadius: 20 * u, padding: 28 * u,
   boxShadow: "0 10px 30px rgba(14, 59, 66, 0.06)", boxSizing: "border-box", ...extra,
 });

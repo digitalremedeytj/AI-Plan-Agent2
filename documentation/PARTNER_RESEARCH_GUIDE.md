@@ -57,7 +57,8 @@ Screens are in `src/components/`:
   `FigureSourcePanel`, `FreshnessBadge`.
 - **Choosing research:** `PartnerResearchPicker`, `FigurePreview`, `useBriefLabels`.
 - **On the plan:** `AddPartnerResearchModal`, `DataPartnersPanel` and its `PlanHighlights`, `ProofLine`, `PartnerChartsPanel`,
-  `CompetitiveLandscapePanel`, and the slides in `DataPartnersSlides`.
+  `CompetitiveLandscapePanel`, and the slides in `DataPartnersSlides`. A persona's proof is on its slide in
+  `PersonaSlides`. Both open in the shared `SlideExportModal`.
 - **Settings:** `VerticalsSettings`.
 
 Routes and the generation step are in `server.ts`. Opening a source file for review is in

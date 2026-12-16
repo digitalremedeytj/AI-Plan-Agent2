@@ -223,6 +223,12 @@ export async function captureElementToCanvas(
     backgroundColor?: string;
     width?: number;
     height?: number;
+    /**
+     * Draws text where the browser does. html2canvas finds a font's baseline with a 1px image beside
+     * some text, which Tailwind's `img { display: block }` drops to its own line, so all text lands
+     * low. Off by default: the CTV and recap slides were laid out around the shift.
+     */
+    trueBaseline?: boolean;
   }
 ): Promise<HTMLCanvasElement> {
   await preDecodeImages(element);
@@ -261,6 +267,12 @@ export async function captureElementToCanvas(
     curr = curr.parentElement;
   }
 
+  const baselineFix = options?.trueBaseline ? document.createElement('style') : null;
+  if (baselineFix) {
+    baselineFix.textContent = 'body > div > img[width="1"][height="1"] { display: inline !important; }';
+    document.head.appendChild(baselineFix);
+  }
+
   try {
     return await withOklchColorPolyfill(async () => {
       return await html2canvas(element, {
@@ -294,6 +306,7 @@ export async function captureElementToCanvas(
       });
     });
   } finally {
+    baselineFix?.remove();
     // Restore all offscreen containers to their original off-screen position
     offscreenContainers.forEach(({ el, origLeft, origTop, origZIndex }) => {
       el.style.left = origLeft;

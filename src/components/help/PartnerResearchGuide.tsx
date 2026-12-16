@@ -289,7 +289,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <PartnerChartsPanel charts={EXAMPLE_CHARTS} providers={providers} isShareView isHidden={false} onToggleHidden={() => {}} />
         </Example>
         <p><b>Check which figures were used.</b> Under the findings, open <Ui>Partner figures in this plan</Ui> to see each one and jump to where it is cited. Clients don't see this list.</p>
-        <p><b>For a deck,</b> use the download button on the Data Partners, charts or competitor section. Each becomes a slide you can save as an image or PDF. “Supported by” lines are not on the slides.</p>
+        <p><b>For a deck,</b> use the download button on the Data Partners, charts or competitor section. Each becomes a slide you can save as an image or PDF. “Supported by” lines are not on those slides. A persona's is on its own slide, from the <Ui>Export persona slides</Ui> button on the personas section.</p>
       </Topic>
 
       <Topic id="findings" title="What the research says" intro="This is in the plan's Data Partners section. It answers the client's question: what did the data find, and why does it matter for my plan?">

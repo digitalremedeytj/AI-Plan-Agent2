@@ -7,7 +7,6 @@ import {
   Copy,
   Check,
   LayoutGrid,
-  User,
   Sliders,
   Maximize2,
   RefreshCw,
@@ -17,17 +16,13 @@ import {
   MonitorPlay,
   ChevronDown,
   Layers,
-  Target,
-  BarChart3,
   ShieldCheck,
-  CheckCircle2,
   Users
 } from "lucide-react";
 import type { ChannelStrategyData, SegmentRecommendation } from "../types";
 import type { MediaRecommendationPlan, ChannelPlanRecommendation } from "../planning/types";
 import { isNonMediaItem } from "../utils/mediaTaxonomy";
 import { combinedPlan } from "../planning/planChannels";
-import { personasForSlides } from "../research/personaVisibility";
 
 export type SlideAspectRatio = "21:9" | "2:1" | "16:9" | "3:2" | "4:3" | "1:1" | "3:4" | "2:3" | "9:16";
 
@@ -55,13 +50,12 @@ export const ASPECT_RATIO_OPTIONS: AspectRatioOption[] = [
   { value: "9:16", label: "9:16", name: "Vertical / Mobile (9:16)", category: "Vertical", width: 1440, height: 2560, boxWidth: 13.5, boxHeight: 24 },
 ];
 
-export interface PresentationSlideStudioModalProps {
+export interface SlideStudioModalProps {
   isOpen: boolean;
   /** Generated slides are kept per plan; see src/utils/planSlideStore. */
   planKey: string;
   onClose: () => void;
-  initialSection?: "personas" | "channels" | "segments";
-  personas?: any[];
+  initialSection?: "channels" | "segments";
   segments?: SegmentRecommendation[];
   channelStrategy?: ChannelStrategyData;
   mediaPlan?: MediaRecommendationPlan;
@@ -73,14 +67,10 @@ export interface PresentationSlideStudioModalProps {
   };
 }
 
-export type PersonaSlideExportModalProps = PresentationSlideStudioModalProps;
-
 interface GeneratedSlide {
   id: string;
-  section: "personas" | "channels" | "segments";
-  mode: "portfolio" | "spotlight" | "overview";
-  personaIndex?: number;
-  personaName?: string;
+  section: "channels" | "segments";
+  mode: "spotlight" | "overview";
   channelIndex?: number;
   channelName?: string;
   imageUrl: string;
@@ -90,12 +80,11 @@ interface GeneratedSlide {
   timestamp: Date;
 }
 
-export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModalProps> = ({
+export const SlideStudioModal: React.FC<SlideStudioModalProps> = ({
   isOpen,
   planKey,
   onClose,
-  initialSection = "personas",
-  personas = [],
+  initialSection = "channels",
   segments = [],
   channelStrategy,
   mediaPlan,
@@ -104,16 +93,13 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
   geography = "",
   api,
 }) => {
-  // Current active section dropdown: "personas" | "channels" | "segments"
-  const [section, setSection] = useState<"personas" | "channels" | "segments">(initialSection);
+  // Current active section dropdown: "channels" | "segments"
+  const [section, setSection] = useState<"channels" | "segments">(initialSection);
 
   // Aspect ratio state (16:9 is default)
   const [aspectRatio, setAspectRatio] = useState<SlideAspectRatio>("16:9");
   const [isRatioDropdownOpen, setIsRatioDropdownOpen] = useState<boolean>(false);
   const ratioDropdownRef = useRef<HTMLDivElement>(null);
-
-  // Mode state for Personas
-  const [personaMode, setPersonaMode] = useState<"portfolio" | "spotlight">("portfolio");
 
   // Mode state for Channels: "overview" (All active channels on 1 slide) | "spotlight" (1 slide per active channel)
   const [channelMode, setChannelMode] = useState<"overview" | "spotlight">("overview");
@@ -131,9 +117,6 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
   const [error, setError] = useState<string | null>(null);
 
   // Gallery of generated slides separated by section so switching preserves state
-  const [personaSlides, setPersonaSlides] = usePlanSlides<GeneratedSlide[]>(planKey, "studio.personas", () => []);
-  const [activePersonaSlideIndex, setActivePersonaSlideIndex] = useState<number>(0);
-
   const [channelSlides, setChannelSlides] = usePlanSlides<GeneratedSlide[]>(planKey, "studio.channels", () => []);
   const [activeChannelSlideIndex, setActiveChannelSlideIndex] = useState<number>(0);
 
@@ -167,15 +150,6 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
     }
   }, [isOpen, initialSection]);
 
-  // Step labels for persona generation
-  const personaSteps = [
-    "Analyzing consumer behavioral data...",
-    "Rendering photographic studio portraits...",
-    "Arranging structured slide body content...",
-    "Composing widescreen 16:9 graphic...",
-    "Finalizing high-resolution presentation layout..."
-  ];
-
   // Step labels for channel generation
   const channelSteps = [
     "Auditing active plan allocations & budget parameters...",
@@ -194,7 +168,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
     "Finalizing high-resolution presentation layout..."
   ];
 
-  const currentSteps = section === "personas" ? personaSteps : section === "channels" ? channelSteps : segmentSteps;
+  const currentSteps = section === "channels" ? channelSteps : segmentSteps;
 
   useEffect(() => {
     let timer: any;
@@ -213,13 +187,6 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
 
   if (!isOpen) return null;
 
-  // Active Personas (up to 4). Slides go to the client, so personas hidden from the share link
-  // are left out and hidden headshots are not drawn.
-  const shareablePersonas = personasForSlides(personas);
-  const candidatePersonas = shareablePersonas.slice(0, 4);
-  const hiddenPersonaCount = (personas || []).length - shareablePersonas.length;
-  const personaCountLabel = candidatePersonas.length === 1 ? "1 Persona" : `${candidatePersonas.length} Personas`;
-
   // Active Channels in Plan ONLY (strictly excluding "Media types not in plan")
   const effectiveMediaPlan = mediaPlan || channelStrategy?.mediaPlan;
   // "Add on top of RFP" keeps RFP media types outside mediaPlan.channels; slides present the whole
@@ -234,7 +201,6 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
   });
 
   const candidateSegments = segments || [];
-  const hasPersonas = candidatePersonas.length > 0;
   const hasChannels = fundedChannels.length > 0;
   const hasSegments = candidateSegments.length > 0;
 
@@ -242,8 +208,8 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
   const currentRatioOption = ASPECT_RATIO_OPTIONS.find((o) => o.value === aspectRatio) || ASPECT_RATIO_OPTIONS[2];
 
   // Active slide references depending on current section
-  const currentSlides = section === "personas" ? personaSlides : section === "channels" ? channelSlides : segmentSlides;
-  const currentActiveIndex = section === "personas" ? activePersonaSlideIndex : section === "channels" ? activeChannelSlideIndex : activeSegmentSlideIndex;
+  const currentSlides = section === "channels" ? channelSlides : segmentSlides;
+  const currentActiveIndex = section === "channels" ? activeChannelSlideIndex : activeSegmentSlideIndex;
   const activeSlide = currentSlides[currentActiveIndex];
 
   const handleGenerate = async () => {
@@ -253,156 +219,9 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
     const fetchFn = api?.authFetch || ((url: string, opts: any) => fetch(url, { ...opts, credentials: "include" }));
 
     // ==========================================
-    // 1. PERSONAS SECTION GENERATION
+    // 1. CHANNELS SECTION GENERATION
     // ==========================================
-    if (section === "personas") {
-      if (personaMode === "portfolio") {
-        setTotalToGenerate(1);
-        setCompletedCount(0);
-        try {
-          const payload = {
-            mode: "portfolio",
-            personaIndex: 0,
-            personas: candidatePersonas,
-            advertiserName,
-            campaignFocus,
-            geography,
-            style,
-            aspectRatio,
-            customNotes: customNotes.trim(),
-          };
-
-          const res = await fetchFn("/api/personas/generate-slide", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-
-          if (!res.ok) {
-            const errJson = await res.json().catch(() => ({}));
-            throw new Error(errJson.details || errJson.error || `Server responded with ${res.status}`);
-          }
-
-          const data = await res.json();
-          if (!data.success || !data.imageUrl) {
-            throw new Error(data.error || "Model did not return slide image.");
-          }
-
-          const newSlide: GeneratedSlide = {
-            id: `${Date.now()}-portfolio`,
-            section: "personas",
-            mode: "portfolio",
-            personaName: `All ${personaCountLabel}`,
-            imageUrl: data.imageUrl,
-            style,
-            aspectRatio,
-            dimensions: data.dimensions,
-            timestamp: new Date(),
-          };
-
-          setCompletedCount(1);
-          setPersonaSlides((prev) => [newSlide, ...prev]);
-          setActivePersonaSlideIndex(0);
-        } catch (err: any) {
-          console.error("[SlideStudioModal] Error generating personas portfolio slide:", err);
-          setError(err.message || "Failed to generate presentation slide. Please try again.");
-        } finally {
-          setIsGenerating(false);
-        }
-      } else {
-        // Spotlight mode: generate 1 slide per persona concurrently and tab them
-        const total = candidatePersonas.length;
-        setTotalToGenerate(total);
-        setCompletedCount(0);
-
-        try {
-          const fetchSlideForPersona = async (pIdx: number): Promise<GeneratedSlide> => {
-            const targetPersona = candidatePersonas[pIdx];
-            const payload = {
-              mode: "spotlight",
-              personaIndex: pIdx,
-              personas: candidatePersonas,
-              advertiserName,
-              campaignFocus,
-              geography,
-              style,
-              aspectRatio,
-              customNotes: customNotes.trim(),
-            };
-
-            const res = await fetchFn("/api/personas/generate-slide", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payload),
-            });
-
-            if (!res.ok) {
-              const errJson = await res.json().catch(() => ({}));
-              throw new Error(errJson.details || errJson.error || `Server error on persona ${pIdx + 1}`);
-            }
-
-            const data = await res.json();
-            if (!data.success || !data.imageUrl) {
-              throw new Error(data.error || `Failed to generate slide for persona ${pIdx + 1}`);
-            }
-
-            const slide: GeneratedSlide = {
-              id: `${Date.now()}-persona-spotlight-${pIdx}-${Math.random().toString(36).substring(2, 6)}`,
-              section: "personas",
-              mode: "spotlight",
-              personaIndex: pIdx,
-              personaName: targetPersona?.name || `Persona ${pIdx + 1}`,
-              imageUrl: data.imageUrl,
-              style,
-              aspectRatio,
-              dimensions: data.dimensions,
-              timestamp: new Date(),
-            };
-
-            setCompletedCount((prev) => prev + 1);
-            return slide;
-          };
-
-          const settled = await Promise.allSettled(
-            candidatePersonas.map((_, pIdx) => fetchSlideForPersona(pIdx))
-          );
-
-          const successfulSlides: GeneratedSlide[] = [];
-          const failedIndices: number[] = [];
-
-          settled.forEach((result, idx) => {
-            if (result.status === "fulfilled") {
-              successfulSlides.push(result.value);
-            } else {
-              console.error(`Persona ${idx + 1} generation failed:`, result.reason);
-              failedIndices.push(idx + 1);
-            }
-          });
-
-          if (successfulSlides.length === 0) {
-            throw new Error("Unable to generate spotlight slides. Please verify your connection or try again.");
-          }
-
-          successfulSlides.sort((a, b) => (a.personaIndex ?? 0) - (b.personaIndex ?? 0));
-          setPersonaSlides((prev) => [...successfulSlides, ...prev]);
-          setActivePersonaSlideIndex(0);
-
-          if (failedIndices.length > 0) {
-            setError(`Generated ${successfulSlides.length} of ${candidatePersonas.length} slides. Persona ${failedIndices.join(", ")} encountered an issue.`);
-          }
-        } catch (err: any) {
-          console.error("[SlideStudioModal] Error generating persona spotlight slides:", err);
-          setError(err.message || "Failed to generate spotlight presentation slides. Please try again.");
-        } finally {
-          setIsGenerating(false);
-        }
-      }
-    }
-
-    // ==========================================
-    // 2. CHANNELS SECTION GENERATION
-    // ==========================================
-    else {
+    if (section === "channels") {
       if (fundedChannels.length === 0) {
         setError("No active funded channels found in current media plan.");
         setIsGenerating(false);
@@ -561,7 +380,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
     }
 
     // ==========================================
-    // 3. SEGMENTS SECTION GENERATION
+    // 2. SEGMENTS SECTION GENERATION
     // ==========================================
     if (section === "segments") {
       setTotalToGenerate(1);
@@ -621,11 +440,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
     const cleanBrand = (advertiserName || "brand").toLowerCase().replace(/[^a-z0-9]/g, "-");
     let namePart = "slide";
 
-    if (slide.section === "personas") {
-      namePart = slide.mode === "portfolio"
-        ? "all-personas-portfolio"
-        : `persona-${(slide.personaIndex !== undefined ? slide.personaIndex + 1 : 1)}-${(slide.personaName || "spotlight").toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
-    } else if (slide.section === "channels") {
+    if (slide.section === "channels") {
       namePart = slide.mode === "overview"
         ? "channel-strategy-media-mix-overview"
         : `channel-spotlight-${(slide.channelIndex !== undefined ? slide.channelIndex + 1 : 1)}-${(slide.channelName || "spotlight").toLowerCase().replace(/[^a-z0-9]/g, "-")}`;
@@ -823,16 +638,13 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                   id="select-slide-studio-section"
                   value={section}
                   onChange={(e) => {
-                    const newSec = e.target.value as "personas" | "channels" | "segments";
+                    const newSec = e.target.value as "channels" | "segments";
                     setSection(newSec);
                     setError(null);
                   }}
                   disabled={isGenerating}
                   className="appearance-none pl-3 pr-8 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800 hover:border-slate-400 focus:outline-hidden focus:ring-2 focus:ring-[#0e8f86] cursor-pointer shadow-2xs transition-colors"
                 >
-                  <option value="personas" disabled={!hasPersonas}>
-                    Personas {candidatePersonas.length > 0 ? `(${candidatePersonas.length} Archetypes)` : ""}
-                  </option>
                   <option value="channels" disabled={!hasChannels}>
                     Channels {fundedChannels.length > 0 ? `(${fundedChannels.length} in Plan)` : ""}
                   </option>
@@ -878,91 +690,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
           )}
 
           {/* ========================================================================= */}
-          {/* A. PERSONAS CONFIGURATION VIEW */}
-          {/* ========================================================================= */}
-          {section === "personas" && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Option 1: 4-in-1 Executive Portfolio */}
-                <div
-                  id="card-mode-persona-portfolio"
-                  onClick={() => !isGenerating && setPersonaMode("portfolio")}
-                  className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                    personaMode === "portfolio"
-                      ? "border-[#0e8f86] bg-[#0e8f86]/5 shadow-xs ring-2 ring-[#0e8f86]/20"
-                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50"
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <div className={`p-1.5 rounded-lg ${personaMode === "portfolio" ? "bg-[#0e8f86] text-white" : "bg-slate-100 text-slate-600"}`}>
-                          <LayoutGrid className="w-4 h-4" />
-                        </div>
-                        <span className="text-sm font-bold text-slate-900">All {personaCountLabel} on 1 Slide</span>
-                      </div>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#0e8f86]/10 text-[#0e8f86]">
-                        1 Slide (All {candidatePersonas.length})
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Presents {candidatePersonas.length === 1 ? "the consumer archetype" : `all ${candidatePersonas.length} consumer archetypes side-by-side`} in body cards with round portraits, demographics, and Watch/Browse/Buy habits. Styled with the Teal &amp; Indigo design system on a clean white deck canvas.
-                    </p>
-                  </div>
-
-                  <div className="mt-3 pt-3 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Best for: Deck Overview &amp; Executive Summaries</span>
-                    <span className={`font-semibold ${personaMode === "portfolio" ? "text-[#0e8f86]" : "text-slate-400"}`}>
-                      {personaMode === "portfolio" ? "Selected" : "Select"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Option 2: One Spotlight Slide per Persona */}
-                <div
-                  id="card-mode-persona-spotlight"
-                  onClick={() => !isGenerating && setPersonaMode("spotlight")}
-                  className={`p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between ${
-                    personaMode === "spotlight"
-                      ? "border-[#0e8f86] bg-[#0e8f86]/5 shadow-xs ring-2 ring-[#0e8f86]/20"
-                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/50"
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <div className={`p-1.5 rounded-lg ${personaMode === "spotlight" ? "bg-[#0e8f86] text-white" : "bg-slate-100 text-slate-600"}`}>
-                          <User className="w-4 h-4" />
-                        </div>
-                        <span className="text-sm font-bold text-slate-900">{candidatePersonas.length} Individual Spotlight Slide{candidatePersonas.length === 1 ? "" : "s"}</span>
-                      </div>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#6b63e6]/10 text-[#6b63e6]">
-                        {candidatePersonas.length} Slide{candidatePersonas.length === 1 ? "" : "s"} (1 per Persona)
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Generates every spotlight slide at once (1 detailed slide per persona archetype), automatically tabbed for quick navigation and review. Ready for your white slide deck.
-                    </p>
-                  </div>
-
-                  <div className="mt-3 pt-3 border-t border-slate-200/60 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Creates {candidatePersonas.length} separate {aspectRatio} slide{candidatePersonas.length === 1 ? "" : "s"}</span>
-                    <span className={`font-semibold ${personaMode === "spotlight" ? "text-[#0e8f86]" : "text-slate-400"}`}>
-                      {personaMode === "spotlight" ? "Selected" : "Select"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              {hiddenPersonaCount > 0 && (
-                <p className="text-xs text-amber-700">
-                  {hiddenPersonaCount === 1 ? "1 persona is" : `${hiddenPersonaCount} personas are`} hidden from the client and left off these slides.
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* ========================================================================= */}
-          {/* B. CHANNELS CONFIGURATION VIEW */}
+          {/* A. CHANNELS CONFIGURATION VIEW */}
           {/* ========================================================================= */}
           {section === "channels" && (
             <div className="space-y-4">
@@ -1056,7 +784,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
           )}
 
           {/* ========================================================================= */}
-          {/* C. SEGMENTS CONFIGURATION VIEW */}
+          {/* B. SEGMENTS CONFIGURATION VIEW */}
           {/* ========================================================================= */}
           {section === "segments" && (
             <div className="space-y-4">
@@ -1115,9 +843,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                   value={customNotes}
                   onChange={(e) => setCustomNotes(e.target.value)}
                   placeholder={
-                    section === "personas"
-                      ? "e.g., Emphasize live sports CTV viewing, highlight suburban family lifestyle, or focus on mobile app commerce..."
-                      : section === "channels"
+                    section === "channels"
                       ? "e.g., Emphasize premium live sports inventory on CTV, highlight ROAS attribution, or focus on brand lift metrics..."
                       : "e.g., Emphasize In-Market intent signals, highlight automotive purchase data, or emphasize cross-device reach..."
                   }
@@ -1133,13 +859,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
           {/* Primary Action Button */}
           <div className="flex items-center justify-between pt-2">
             <div className="text-xs text-slate-500">
-              {section === "personas" ? (
-                personaMode === "portfolio" ? (
-                  <span>Creates 1 comprehensive {aspectRatio} slide with {personaCountLabel.toLowerCase()}</span>
-                ) : (
-                  <span>Creates {candidatePersonas.length} individual {aspectRatio} spotlight slide{candidatePersonas.length === 1 ? "" : "s"} tabbed side-by-side</span>
-                )
-              ) : section === "channels" ? (
+              {section === "channels" ? (
                 channelMode === "overview" ? (
                   <span>Creates 1 comprehensive {aspectRatio} slide with all {fundedChannels.length} active channels</span>
                 ) : (
@@ -1154,7 +874,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
               type="button"
               id="btn-generate-slide-studio"
               onClick={handleGenerate}
-              disabled={isGenerating || (section === "personas" ? candidatePersonas.length === 0 : section === "channels" ? fundedChannels.length === 0 : candidateSegments.length === 0)}
+              disabled={isGenerating || (section === "channels" ? fundedChannels.length === 0 : candidateSegments.length === 0)}
               className={`px-6 py-2.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-xs ${
                 isGenerating
                   ? "bg-slate-200 text-slate-400 cursor-not-allowed"
@@ -1165,11 +885,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin text-slate-400" />
                   <span>
-                    {section === "personas"
-                      ? personaMode === "spotlight"
-                        ? `Generating All ${candidatePersonas.length} Spotlight Slides... (${completedCount}/${totalToGenerate || candidatePersonas.length})`
-                        : `Generating All ${personaCountLabel} Slide...`
-                      : section === "channels"
+                    {section === "channels"
                         ? channelMode === "spotlight"
                           ? `Generating All ${fundedChannels.length} Channel Slides... (${completedCount}/${totalToGenerate || fundedChannels.length})`
                           : "Generating Media Mix Overview Slide..."
@@ -1180,11 +896,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                 <>
                   <Sparkles className="w-4 h-4" />
                   <span>
-                    {section === "personas"
-                      ? personaMode === "spotlight"
-                        ? (personaSlides.length > 0 ? `Regenerate All ${candidatePersonas.length} Spotlight Slides` : `Generate All ${candidatePersonas.length} Spotlight Slides (${aspectRatio})`)
-                        : (personaSlides.length > 0 ? `Regenerate All ${personaCountLabel} on 1 Slide` : `Generate All ${personaCountLabel} on 1 Slide (${aspectRatio})`)
-                      : section === "channels"
+                    {section === "channels"
                         ? channelMode === "spotlight"
                           ? (channelSlides.length > 0 ? `Regenerate All ${fundedChannels.length} Channel Slides` : `Generate All ${fundedChannels.length} Channel Slides (${aspectRatio})`)
                           : (channelSlides.length > 0 ? "Regenerate Media Mix Overview Slide" : `Generate Media Mix Overview Slide (${aspectRatio})`)
@@ -1202,11 +914,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                 <div className="flex items-center gap-2">
                   <RefreshCw className="w-4 h-4 animate-spin text-[#0e8f86]" />
                   <span>
-                    {section === "personas"
-                      ? personaMode === "spotlight"
-                        ? `Rendering ${candidatePersonas.length} Spotlight Slides in parallel (${completedCount}/${totalToGenerate || candidatePersonas.length} completed)...`
-                        : `AI Rendering All ${personaCountLabel} on 1 Slide...`
-                      : section === "channels"
+                    {section === "channels"
                         ? channelMode === "spotlight"
                           ? `Rendering ${fundedChannels.length} Channel Slides in parallel (${completedCount}/${totalToGenerate || fundedChannels.length} completed)...`
                           : "AI Rendering Media Mix Overview on 1 Slide..."
@@ -1257,7 +965,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                 <div className="flex items-center gap-2">
                   <MonitorPlay className="w-4 h-4 text-[#0e8f86]" />
                   <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                    Generated {section === "personas" ? "Persona" : section === "channels" ? "Channel" : "Segment"} Slides ({currentSlides.length})
+                    Generated {section === "channels" ? "Channel" : "Segment"} Slides ({currentSlides.length})
                   </span>
                 </div>
 
@@ -1267,13 +975,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                     {currentSlides.map((s, idx) => {
                       const isActive = currentActiveIndex === idx;
                       let tabLabel = "Slide";
-                      if (s.section === "personas") {
-                        tabLabel = s.mode === "portfolio"
-                          ? "All Personas"
-                          : s.personaIndex !== undefined
-                            ? `${s.personaIndex + 1}. ${s.personaName}`
-                            : s.personaName || `Persona ${idx + 1}`;
-                      } else if (s.section === "channels") {
+                      if (s.section === "channels") {
                         tabLabel = s.mode === "overview"
                           ? "Media Mix Overview"
                           : s.channelIndex !== undefined
@@ -1289,9 +991,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                           type="button"
                           id={`btn-slide-tab-${idx}`}
                           onClick={() => {
-                            if (section === "personas") {
-                              setActivePersonaSlideIndex(idx);
-                            } else if (section === "channels") {
+                            if (section === "channels") {
                               setActiveChannelSlideIndex(idx);
                             } else {
                               setActiveSegmentSlideIndex(idx);
@@ -1303,10 +1003,8 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                               : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/50"
                           }`}
                         >
-                          {s.mode === "portfolio" || s.mode === "overview" ? (
+                          {s.mode === "overview" ? (
                             <LayoutGrid className={`w-3 h-3 ${isActive ? "text-[#0e8f86]" : "text-slate-400"}`} />
-                          ) : s.section === "personas" ? (
-                            <User className={`w-3 h-3 ${isActive ? "text-[#0e8f86]" : "text-slate-400"}`} />
                           ) : s.section === "segments" ? (
                             <Users className={`w-3 h-3 ${isActive ? "text-[#0e8f86]" : "text-slate-400"}`} />
                           ) : (
@@ -1360,9 +1058,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
                   <div className="flex items-center justify-between flex-wrap gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
                     <div className="text-xs text-slate-600">
                       <span className="font-semibold text-slate-900">
-                        {activeSlide.section === "personas"
-                          ? (activeSlide.mode === "portfolio" ? "All Personas on 1 Slide" : `Spotlight: ${activeSlide.personaName}`)
-                          : activeSlide.section === "channels"
+                        {activeSlide.section === "channels"
                             ? (activeSlide.mode === "overview" ? "Media Mix Overview" : `Spotlight: ${activeSlide.channelName}`)
                             : "Audience Segments Matrix"}
                       </span>
@@ -1436,9 +1132,7 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
         >
           <div className="flex items-center justify-between pb-3 text-white">
             <span className="text-sm font-semibold">
-              {activeSlide.section === "personas"
-                ? (activeSlide.mode === "portfolio" ? "All Personas" : `Spotlight: ${activeSlide.personaName}`)
-                : activeSlide.section === "channels"
+              {activeSlide.section === "channels"
                   ? (activeSlide.mode === "overview" ? "Media Mix Overview" : `Spotlight: ${activeSlide.channelName}`)
                   : "Audience Segments Matrix"} ({activeSlide.aspectRatio || aspectRatio})
             </span>
@@ -1464,4 +1158,3 @@ export const PresentationSlideStudioModal: React.FC<PresentationSlideStudioModal
   );
 };
 
-export const PersonaSlideExportModal = PresentationSlideStudioModal;
