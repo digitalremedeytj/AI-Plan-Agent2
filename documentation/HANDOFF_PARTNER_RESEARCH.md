@@ -23,7 +23,8 @@ in `src/assistant/operations.test.ts`, which this work did not cause.
 
 ## Not tested yet
 
-None of these could be run on the development machine, because OpenAI rejects its API key (401).
+The OpenAI key on the development machine was rejected when these were written. It was replaced on
+2026-12-15 and works, so the first two can now be run there.
 
 - [ ] A real file upload, and "Read again".
 - [ ] A full generation with the QA audit on (Quick mode off) and partner research ticked.
