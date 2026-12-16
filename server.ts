@@ -182,6 +182,9 @@ import { figuresNotInSource, fillDetails, isSpreadsheet, isTextDocument, mergeRe
 import { plansByVertical } from "./src/research/libraryHealth";
 import { cachedSourceSheets } from "./src/server/researchSource";
 import { withoutInternalResearch } from "./src/research/partnerShare";
+import { PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightFigures, mergePlanHighlights, normalizePlanHighlights, planHighlightsInput, planHighlightsSchema, rebuildHighlights, withoutHiddenRepeats, withPlanHighlights, type PartnerHighlight } from "./src/research/planHighlights";
+import { PROOF_INSTRUCTION, mergeProof, normalizeProof, proofInput, proofSchema, rebuildProof, withoutHiddenProof, type PartnerProof } from "./src/research/partnerProof";
+import { HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightsInput, highlightsSchema, mergeHighlights, normalizeHighlights, viewHighlights } from "./src/research/partnerHighlights";
 import { CHARTS_SYSTEM_INSTRUCTION, chartsInput, chartsSchema, normalizeCharts, refreshCharts, verifyCharts, withChartFigures, type PartnerChart } from "./src/research/partnerCharts";
 import { figureUse, missedPinNotice } from "./src/research/citedFigures";
 import type { PartnerBrief } from "./src/research/factRelevance";
@@ -4162,6 +4165,55 @@ app.get("/api/research/datasets/:id/checks", async (req, res) => {
   }
 });
 
+// Finds a dataset's highlights and saves them beside any a person chose. The asking takes a while, so
+// the answer is joined to the dataset as it stands when it arrives, and the write is compare-and-swap.
+const HIGHLIGHT_WRITE_ATTEMPTS = 3;
+async function findHighlights(storage: StorageAdapter, id: string, actor: string): Promise<ResearchDataset> {
+  const asked = await storage.getResearchDataset(id);
+  if (!asked || asked.archived) throw new ResearchDatasetNotFoundError(id);
+  const ask = highlightsInput(asked);
+  const startedAt = Date.now();
+  const data = ask
+    ? (await generateStructuredJsonWithFallback(getAiClient(), { systemInstruction: HIGHLIGHTS_SYSTEM_INSTRUCTION, input: ask.input, schema: highlightsSchema }, PARTNER_SIDE_ATTEMPTS)).data
+    : null;
+  for (let attempt = 1; ; attempt++) {
+    const latest = await storage.getResearchDataset(id);
+    if (!latest || latest.archived) throw new ResearchDatasetNotFoundError(id);
+    const reworded: string[] = [];
+    const found = ask ? normalizeHighlights(data, ask.refs, latest, () => crypto.randomUUID(), (reason) => reworded.push(reason)) : [];
+    try {
+      const dataset = await storage.updateResearchDataset(id, { ...latest, highlights: mergeHighlights(latest, found), actor }, latest.revision);
+      const proposed = Array.isArray((data as any)?.highlights) ? (data as any).highlights.length : 0;
+      console.log(`[HIGHLIGHTS] ${id}: ${found.length} of ${proposed} proposed kept, ${reworded.length} on the partner's own words${reworded.length ? ` (${reworded.join("; ")})` : ""}, ${viewHighlights(dataset).length} shown, in ${((Date.now() - startedAt) / 1000).toFixed(1)}s.`);
+      return dataset;
+    } catch (err) {
+      if (!(err instanceof RevisionConflictError) || attempt >= HIGHLIGHT_WRITE_ATTEMPTS) throw err;
+    }
+  }
+}
+
+/** The same after a reading, where losing the highlights must not lose the figures. */
+async function withHighlights(storage: StorageAdapter, dataset: ResearchDataset, actor: string): Promise<ResearchDataset> {
+  if (dataset.facts.length === 0) return dataset;
+  try {
+    return await findHighlights(storage, dataset.id, actor);
+  } catch (err: any) {
+    console.error(`[HIGHLIGHTS] None found for ${dataset.id}:`, err?.message || err);
+    return dataset;
+  }
+}
+
+app.post("/api/research/datasets/:id/highlights", async (req, res) => {
+  req.socket.setTimeout(0);
+  holdOpenForLongRequest(req, res);
+  logUsageOnFinish(req, res, "research_highlights");
+  try {
+    res.json({ dataset: await findHighlights(await getStorage(), req.params.id, actorName(req)) });
+  } catch (err) {
+    respondToResearchError(res, err, "find highlights");
+  }
+});
+
 const researchUpload = multer({ dest: os.tmpdir(), limits: { fileSize: MAX_PACKAGE_FILE_BYTES, files: MAX_RESEARCH_FILES } });
 const receiveResearchFiles: express.RequestHandler = (req, res, next) => {
   researchUpload.array("files", MAX_RESEARCH_FILES)(req, res, (err: any) => {
@@ -4300,7 +4352,8 @@ app.post("/api/research/datasets", receiveResearchFiles, async (req, res) => {
       actor,
     });
     console.log(`[RESEARCH] ${dataset.id} "${dataset.title}" by ${actor}: ${refs.length} file(s), ${dataset.facts.length} fact(s), extraction ${extraction.status}.`);
-    res.json({ dataset, duplicates });
+    sendLongRequestProgress(res, { status: "highlights", figures: dataset.facts.length });
+    res.json({ dataset: await withHighlights(storage, dataset, actor), duplicates });
   } catch (err) {
     respondToResearchError(res, err, "upload research");
   } finally {
@@ -4356,6 +4409,8 @@ app.post("/api/research/datasets/:id/reread", async (req, res) => {
     }
     const actor = actorName(req);
     const read = normalizeExtraction(parsed, existing.files, () => crypto.randomUUID(), verticals);
+    let saved: ResearchDataset;
+    let outcome: { added: number; repeats: number; overLimit: number };
     for (let attempt = 1; ; attempt++) {
       const latest = await storage.getResearchDataset(existing.id);
       if (!latest || latest.archived) throw new ResearchDatasetNotFoundError(existing.id);
@@ -4372,12 +4427,16 @@ app.post("/api/research/datasets/:id/reread", async (req, res) => {
           latest.revision,
         );
         console.log(`[RESEARCH] ${dataset.id} read again by ${actor}: ${merged.added} added, ${merged.repeats} already there, ${merged.overLimit} over the limit.`);
-        res.json({ dataset, added: merged.added, repeats: merged.repeats, overLimit: merged.overLimit });
-        return;
+        saved = dataset;
+        outcome = { added: merged.added, repeats: merged.repeats, overLimit: merged.overLimit };
+        break;
       } catch (err) {
         if (!(err instanceof RevisionConflictError) || attempt >= REREAD_WRITE_ATTEMPTS) throw err;
       }
     }
+    // New figures may hold a better highlight; with none, the ones there still stand.
+    const dataset = outcome.added > 0 || !saved.highlights ? await withHighlights(storage, saved, actor) : saved;
+    res.json({ dataset, ...outcome });
   } catch (err) {
     respondToResearchError(res, err, "read the research again");
   } finally {
@@ -4460,6 +4519,13 @@ const PARTNER_SIDE_ATTEMPTS: Array<{ thinkingLevel: "high" | "medium"; timeoutMs
   { thinkingLevel: "medium", timeoutMs: 45000 },
 ];
 
+// It reads the whole plan beside every figure, which takes longer than the others. A second try thinks
+// less, so it answers when the first could not.
+const PLAN_HIGHLIGHT_ATTEMPTS: Array<{ thinkingLevel: "medium" | "low"; timeoutMs: number }> = [
+  { thinkingLevel: "medium", timeoutMs: 150000 },
+  { thinkingLevel: "low", timeoutMs: 60000 },
+];
+
 async function loadPartnerDatasets(storage: StorageAdapter, rawIds: unknown): Promise<ResearchDataset[]> {
   const ids = [...new Set((Array.isArray(rawIds) ? rawIds : []).filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 20);
   const datasets = await Promise.all(ids.map((id) => storage.getResearchDataset(id)));
@@ -4502,6 +4568,78 @@ async function buildPartnerCharts(datasets: ResearchDataset[], planAdvertiser: s
   console.log(`[PARTNER CHARTS] ${charts.length} of ${asked} proposed chart(s) kept.`);
   return charts;
 }
+
+/**
+ * The few partner findings that matter most to a plan, what each means for it, and the figures that back
+ * up its decisions. One call, so the two agree. Reads the profile it
+ * is given, so a preview passes the text the planner is about to accept.
+ */
+async function findPlanHighlights(profile: any, about: { advertiser: string; briefBlock: string; campaignLine: string; campaignFocus?: string }, datasets: ResearchDataset[], providers: PartnerProvider[]): Promise<{ highlights: PartnerHighlight[]; proof: PartnerProof[] }> {
+  // The page shows top domains on every plan but a CTV-first one, and publishers on every plan but a
+  // display one. A figure beside something the page leaves out would be sent to a client unseen.
+  const noDomains = about.campaignFocus === "CTV-first digital media plan";
+  const noPublishers = about.campaignFocus === "Display/social/video plan";
+  const places = proofInput(profile, (p) => p.target.section === "domainAffinity" && (p.kind === "publisher" ? noPublishers : noDomains));
+  const ask = planHighlightsInput(profile, datasets, {
+    planAdvertiser: about.advertiser,
+    providers,
+    places,
+    plan: [about.briefBlock, about.campaignLine, describeChannelPlan(profile)].filter(Boolean).join("\n\n"),
+  });
+  if (!ask) return { highlights: [], proof: [] };
+  const startedAt = Date.now();
+  const { data } = await generateStructuredJsonWithFallback(getAiClient(), {
+    systemInstruction: `${PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION}\n\n${PROOF_INSTRUCTION}`,
+    input: ask.input,
+    schema: { ...planHighlightsSchema, properties: { ...planHighlightsSchema.properties, proof: proofSchema }, required: [...planHighlightsSchema.required, "proof"] },
+  }, PLAN_HIGHLIGHT_ATTEMPTS);
+  const reworded: string[] = [];
+  const context = {
+    planAdvertiser: about.advertiser,
+    providers,
+    charts: profile.partnerEvidence?.charts,
+    absentChannels: addableChannels(profile.channelStrategy?.mediaPlan).map((c) => c.product.displayName),
+    newId: () => crypto.randomUUID(),
+  };
+  const found = normalizePlanHighlights(data, ask, profile, datasets, { ...context, onReworded: (reason) => reworded.push(reason) });
+  const dropped: string[] = [];
+  const proof = normalizeProof(data, ask, datasets, { ...context, onDropped: (reason) => dropped.push(reason) });
+  const proposed = Array.isArray((data as any)?.highlights) ? (data as any).highlights.length : 0;
+  console.log(`[PLAN HIGHLIGHTS] ${found.length} of ${proposed} proposed kept from ${ask.figures.size} figures${reworded.length ? `, words dropped: ${reworded.join("; ")}` : ""}, in ${((Date.now() - startedAt) / 1000).toFixed(1)}s.`);
+  console.log(`[PROOF] ${proof.length} of ${Array.isArray((data as any)?.proof) ? (data as any).proof.length : 0} proposed kept for ${ask.places.size} places${dropped.length ? `, dropped: ${dropped.join("; ")}` : ""}.`);
+  return { highlights: found, proof };
+}
+
+// Finds a saved plan's highlights and proof. Sent by the browser once a new plan is delivered and saved, so it
+// costs the generation run nothing and reads the text QA left. Saves nothing: the browser adds them and
+// auto-save writes them, the same as publisher justifications.
+app.post("/api/plans/:id/partner-highlights", async (req, res) => {
+  req.socket.setTimeout(0);
+  holdOpenForLongRequest(req, res);
+  logUsageOnFinish(req, res, "plan_highlights", { planId: req.params.id, detail: req.body?.auto === true ? "auto" : "manual" });
+  try {
+    const storage = await getStorage();
+    const plan = await storage.getPlan(req.params.id);
+    if (!plan || plan.archived) {
+      res.status(404).json({ error: `Plan '${req.params.id}' was not found.`, code: "NOT_FOUND" });
+      return;
+    }
+    const { profile, inputs } = auditInputsFromPlan(plan);
+    const evidence: PartnerEvidence | undefined = profile.partnerEvidence;
+    if (!evidence?.figures) {
+      res.status(422).json({ error: "This plan kept no record of its partner figures. Use Update research to add highlights.", code: "NO_FIGURES" });
+      return;
+    }
+    const advertiser = plan.advertiserName || "";
+    const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, evidence.datasets.map((d) => d.id)), currentPartnerProviders()]);
+    const { highlights, proof } = await findPlanHighlights(profile, { advertiser, briefBlock: inputs.briefBlock, campaignLine: inputs.campaignLine, campaignFocus: (plan.payload as any)?.campaignFocus }, datasets, providers);
+    res.locals.usage = { advertiserName: advertiser, count: highlights.length + proof.length };
+    res.json({ highlights, proof, figures: highlightFigures([...highlights, ...proof], evidence, datasets, advertiser, providers) });
+  } catch (err: any) {
+    console.error("[PLAN HIGHLIGHTS] Failed:", err?.message || err);
+    respondToStorageError(res, err, "find the research highlights for this plan");
+  }
+});
 
 function allocationChannelsOf(profile: any) {
   const mediaPlan = profile?.channelStrategy?.mediaPlan;
@@ -4593,11 +4731,21 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       });
     })();
 
-    const [narrative, proposals, competitive, charts] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets, advertiser, providers), buildPartnerCharts(datasets, advertiser, providers, partnerBriefFromPlan(plan))]);
+    // Written for the text the planner is about to accept, so this waits for the rewrite and nothing
+    // else. The charts are left out: only /apply knows which are kept, and it removes any repeat.
+    const highlightsTask = narrativeTask.catch(() => []).then((changes) => {
+      const proposed = JSON.parse(JSON.stringify(profile));
+      applyNarrativeChanges(proposed, changes);
+      proposed.partnerEvidence = partner.evidence;
+      return findPlanHighlights(proposed, { advertiser, briefBlock: inputs.briefBlock, campaignLine: inputs.campaignLine, campaignFocus: (plan.payload as any)?.campaignFocus }, datasets, providers);
+    });
+
+    const [narrative, proposals, competitive, charts, highlights] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets, advertiser, providers), buildPartnerCharts(datasets, advertiser, providers, partnerBriefFromPlan(plan)), highlightsTask]);
     const failure = (r: PromiseSettledResult<unknown>) => (r.status === "rejected" ? (r.reason?.message || String(r.reason)) : null);
     if (narrative.status === "rejected") console.error("[PARTNER RESEARCH] Narrative rewrite failed:", narrative.reason);
     if (proposals.status === "rejected") console.error("[PARTNER RESEARCH] Budget proposals failed:", proposals.reason);
     if (charts.status === "rejected") console.error("[PARTNER RESEARCH] Charts failed:", charts.reason);
+    if (highlights.status === "rejected") console.error("[PARTNER RESEARCH] Highlights failed:", highlights.reason);
     if (competitive.status === "rejected") console.error("[PARTNER RESEARCH] Competitive landscape failed:", competitive.reason);
     console.log(`[PARTNER RESEARCH] Preview for plan ${plan.id} r${plan.revision}: ${partner.evidence.factCount} figures, ${narrative.status === "fulfilled" ? narrative.value.length : "no"} narrative change(s), ${proposals.status === "fulfilled" ? proposals.value.length : "no"} budget proposal(s), ${competitive.status === "fulfilled" && competitive.value ? "a" : "no"} competitive landscape.`);
     res.json({
@@ -4610,7 +4758,9 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       proposals: proposals.status === "fulfilled" ? proposals.value : [],
       competitive: competitive.status === "fulfilled" ? competitive.value : null,
       charts: charts.status === "fulfilled" ? charts.value : [],
-      errors: { narrative: failure(narrative), proposals: failure(proposals), competitive: failure(competitive), charts: failure(charts) },
+      highlights: highlights.status === "fulfilled" ? highlights.value.highlights : [],
+      proof: highlights.status === "fulfilled" ? highlights.value.proof : [],
+      errors: { highlights: failure(highlights), narrative: failure(narrative), proposals: failure(proposals), competitive: failure(competitive), charts: failure(charts) },
     });
   } catch (err: any) {
     console.error("[PARTNER RESEARCH] Preview failed:", err);
@@ -4660,6 +4810,16 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     const kept = verifyCharts(req.body?.charts, used, advertiser, providers);
     const charts = kept.length > 0 ? kept : refreshCharts(profile.partnerEvidence?.charts || [], used);
     partner.evidence = withChartFigures(partner.evidence, charts, datasets, advertiser, providers);
+    // The same for highlights, except that ones the planner reworded or hid stay beside the new ones.
+    const highlightContext = { planAdvertiser: advertiser, providers, charts };
+    const own = rebuildHighlights(profile.partnerEvidence?.highlights, used, highlightContext);
+    const chosen = rebuildHighlights(req.body?.highlights, used, highlightContext);
+    const highlights = chosen.length > 0 ? mergePlanHighlights(withoutHiddenRepeats(own, chosen), chosen) : own;
+    // Proof goes the same way. A proof for text the planner did not take says so beside it.
+    const ownProof = rebuildProof(profile.partnerEvidence?.proof, used, highlightContext);
+    const chosenProof = rebuildProof(req.body?.proof, used, highlightContext);
+    const proof = chosenProof.length > 0 ? mergeProof(withoutHiddenProof(ownProof, chosenProof), chosenProof) : ownProof;
+    if (highlights.length + proof.length > 0) partner.evidence = withPlanHighlights(partner.evidence, highlights, highlightFigures([...highlights, ...proof], partner.evidence, datasets, advertiser, providers), proof);
     attachPartnerResearch(profile, partner, { competitive, snapshotMaxChars: RESEARCH_SNAPSHOT_MAX_CHARS });
 
     // Budget moves: every kept proposal's operations are solved together, and if any part no

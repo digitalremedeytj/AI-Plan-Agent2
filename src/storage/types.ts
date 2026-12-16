@@ -333,6 +333,7 @@ export interface ResearchDatasetInput {
   extraction: ResearchDataset["extraction"];
   files: ResearchFileRef[];
   facts: ResearchFact[];
+  highlights?: ResearchDataset["highlights"];
   actor: string;
 }
 
@@ -388,6 +389,7 @@ export function buildResearchDatasetRecord(
     archived: existing?.archived ?? false,
     files: input.files,
     facts: input.facts,
+    ...(input.highlights ? { highlights: input.highlights } : {}),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(dataset)).length;
   if (bytes > MAX_RESEARCH_DATASET_BYTES) throw new ResearchDatasetTooLargeError(bytes);

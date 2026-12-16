@@ -1,9 +1,9 @@
 import React from "react";
-import { figureCounts, type FigureUse } from "../research/citedFigures";
 import { clientPeriod, type PartnerEvidence, type PartnerProvider } from "../research/partnerData";
 import { formatSpend, competitiveHighlights, type CompetitiveRow } from "../research/partnerReinforcement";
 import { chartCaption, chartGeometry, timesAverage, type PartnerChart } from "../research/partnerCharts";
-import { chartOfSlide, clip, type PartnerSlideKind } from "../research/partnerSlides";
+import { leadVisual, sourceLines, type PartnerHighlight } from "../research/planHighlights";
+import { chartOfSlide, clip, slideHighlights, type PartnerSlideKind } from "../research/partnerSlides";
 import { fitLogo } from "../utils/logoFit";
 import { useTrimmedLogo } from "./useTrimmedLogo";
 
@@ -33,8 +33,6 @@ type Provider = Pick<PartnerProvider, "id" | "name" | "logoUrl" | "color">;
 export interface PartnerSlideProps {
   kind: PartnerSlideKind;
   evidence: PartnerEvidence;
-  /** Which figures the plan cites; null on plans that keep no record of them. */
-  use: FigureUse | null;
   /** The partners with their current logos. */
   providers: Provider[];
   /** The slide's size in CSS pixels; the capture scales it up to the export size. */
@@ -44,12 +42,12 @@ export interface PartnerSlideProps {
 
 type Layout = "wide" | "square" | "tall";
 
-export function DataPartnersSlide({ kind, evidence, use, providers, width, height }: PartnerSlideProps) {
+export function DataPartnersSlide({ kind, evidence, providers, width, height }: PartnerSlideProps) {
   const ratio = width / height;
   const layout: Layout = ratio >= 1.25 ? "wide" : ratio > 0.85 ? "square" : "tall";
   // Type scales with the short side, so a square slide is not set in 16:9 sizes.
   const u = Math.min(width, height) / 1080;
-  const ctx = { evidence, use, providers, layout, u };
+  const ctx = { evidence, providers, layout, u };
   return (
     <div
       style={{
@@ -60,14 +58,13 @@ export function DataPartnersSlide({ kind, evidence, use, providers, width, heigh
       {kind === "partners" && <PartnersSlide {...ctx} />}
       {kind === "competitors" && <CompetitorsSlide {...ctx} />}
       {kind === "markets" && <MarketsSlide {...ctx} />}
-      {chartOfSlide(evidence, kind) && <ChartSlide ctx={ctx} chart={chartOfSlide(evidence, kind)!} />}
+      {chartOfSlide(evidence, kind) && <ChartSlide ctx={ctx} chart={chartOfSlide(evidence, kind)!} eyebrowText={kind.startsWith("highlight-") ? "What the research says" : "What the data shows"} />}
     </div>
   );
 }
 
 interface Ctx {
   evidence: PartnerEvidence;
-  use: FigureUse | null;
   providers: Provider[];
   layout: Layout;
   u: number;
@@ -113,27 +110,20 @@ function Logo({ provider, u, tile }: { provider: Provider | undefined; u: number
   );
 }
 
-function PartnersSlide({ evidence, use, providers, layout, u }: Ctx) {
-  const counts = figureCounts(evidence, use);
-  const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
-  const creditText = credits.length === 1 ? credits[0] : `${credits.slice(0, -1).join(", ")} and ${credits[credits.length - 1]}`;
+function PartnersSlide(ctx: Ctx) {
+  const { evidence, providers, layout, u } = ctx;
   const providerFor = (id: string) => providers.find((p) => p.id === id);
+  const highlights = slideHighlights(evidence);
   const maxDatasets = layout === "wide" ? 4 : 3;
   const shown = evidence.datasets.slice(0, maxDatasets);
   const changes = (evidence.allocationChanges || []).slice(-2);
-  const stats = [
-    // "0 figures" would argue against the slide it is on.
-    ...(counts.total ? [{ value: counts.total, label: use ? `partner figure${counts.total === 1 ? "" : "s"} cited` : counts.label }] : []),
-    { value: evidence.datasets.length, label: `partner dataset${evidence.datasets.length === 1 ? "" : "s"}` },
-    { value: evidence.providers.length, label: `data partner${evidence.providers.length === 1 ? "" : "s"}` },
-  ];
 
   const hero = (
     <div style={{ background: SLIDE.deep, borderRadius: 24 * u, padding: 44 * u, display: "flex", flexDirection: "column", justifyContent: "center", gap: 22 * u, boxShadow: "0 14px 40px rgba(14, 59, 66, 0.18)", flex: layout === "wide" ? 1 : undefined }}>
       <div style={eyebrow(u, SLIDE.lime)}>Data partners</div>
-      <h2 style={headline(u, layout === "wide" ? 50 : 54, "#FFFFFF")}>Built on licensed research from our data partners</h2>
-      <p style={{ margin: 0, fontSize: 21 * u, lineHeight: 1.5, color: "rgba(255,255,255,0.82)" }}>
-        The audience, market and competitive figures in this plan are taken from {creditText}. Each was checked against the partner's data by our team before it was used.
+      <h2 style={headline(u, layout === "wide" ? 50 : 54, "#FFFFFF")}>{highlights.length > 0 ? "What the research says" : "Backed by licensed research"}</h2>
+      <p style={{ margin: 0, fontSize: 19 * u, lineHeight: 1.5, color: "rgba(255,255,255,0.82)" }}>
+        Sources: {clip(sourceLines(evidence, clientPeriod).join("; "), 220)}. Each figure was checked by our team against the partner's data.
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14 * u, marginTop: 6 * u }}>
         {evidence.providers.map((p) => <Logo key={p.id} provider={providerFor(p.id) ?? p} u={u} tile="hero" />)}
@@ -141,17 +131,16 @@ function PartnersSlide({ evidence, use, providers, layout, u }: Ctx) {
     </div>
   );
 
-  const statRow = (
-    <div style={{ display: "flex", gap: 18 * u }}>
-      {stats.map((s) => (
-        <div key={s.label} style={card(u, { flex: 1, padding: 24 * u })}>
-          {/* lineHeight 1 makes the capture draw the figure low, over its label. */}
-          <div style={{ fontSize: 60 * u, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.25, color: SLIDE.teal }}>{s.value.toLocaleString()}</div>
-          <div style={{ ...eyebrow(u, SLIDE.muted), fontSize: 13 * u, marginTop: 10 * u }}>{s.label}</div>
-        </div>
-      ))}
-    </div>
-  );
+  if (highlights.length > 0) {
+    const findings = (
+      <div style={{ display: "flex", flexDirection: "column", gap: 20 * u, flex: 1, minHeight: 0 }}>
+        {highlights.map((h) => <HighlightRow key={h.id} h={h} u={u} layout={layout} />)}
+      </div>
+    );
+    return layout === "wide"
+      ? <div style={{ display: "flex", gap: 32 * u, flex: 1, minHeight: 0 }}><div style={{ width: "32%", display: "flex", flexDirection: "column", minHeight: 0 }}>{hero}</div>{findings}</div>
+      : <>{hero}{findings}</>;
+  }
 
   // Cards share the column's height, so two datasets fill the slide as well as four do; with
   // fewer of them the type is larger.
@@ -168,7 +157,6 @@ function PartnersSlide({ evidence, use, providers, layout, u }: Ctx) {
               <span style={{ fontWeight: 600, color: SLIDE.body }}>{d.providerLabel}</span>
               {clientPeriod(d.period) && <span>{clientPeriod(d.period)}</span>}
               {d.markets.length > 0 && <span>{d.markets.slice(0, 3).join(", ")}{d.markets.length > 3 ? ` +${d.markets.length - 3} more` : ""}</span>}
-              {counts.forDataset(d) && <span style={{ background: "rgba(166, 207, 86, 0.22)", color: "#3f5a14", fontWeight: 600, borderRadius: 999, padding: `${4 * u}px ${12 * u}px`, lineHeight: 1.4 }}>{counts.forDataset(d)}</span>}
             </div>
           </div>
         </div>
@@ -193,12 +181,40 @@ function PartnersSlide({ evidence, use, providers, layout, u }: Ctx) {
   if (layout === "wide") {
     return (
       <div style={{ display: "flex", gap: 32 * u, flex: 1, minHeight: 0 }}>
-        <div style={{ width: "40%", display: "flex", flexDirection: "column", gap: 24 * u, minHeight: 0 }}>{hero}{statRow}</div>
+        <div style={{ width: "40%", display: "flex", flexDirection: "column", gap: 24 * u, minHeight: 0 }}>{hero}</div>
         {datasets}
       </div>
     );
   }
-  return <>{hero}{statRow}{datasets}</>;
+  return <>{hero}{datasets}</>;
+}
+
+/** One finding: its figure, what was found and what it means. A comparison shows its lead figure here and has its own slide. */
+function HighlightRow({ h, u, layout }: { h: PartnerHighlight; u: number; layout: Layout }) {
+  const v = leadVisual(h);
+  const figure = v.kind === "average" ? v.shareText ?? timesAverage(v.index) : v.kind === "compare" ? "" : v.display;
+  const beside = v.kind === "average" ? (v.shareText ? timesAverage(v.index) : `index ${v.index}`) : "";
+  // The bar shows the share itself when there is one, so its length always means the number above it.
+  const share = v.kind === "share" ? v.value : v.kind === "average" && v.shareText ? parseFloat(v.shareText) : null;
+  const size = figure.length > 12 ? 34 : figure.length > 8 ? 46 : 60;
+  return (
+    <div style={card(u, { display: "flex", alignItems: "center", gap: 36 * u, padding: 32 * u, flex: 1, minHeight: 0 })}>
+      <div style={{ width: (layout === "wide" ? 290 : 240) * u, flexShrink: 0 }}>
+        <div style={{ fontSize: size * u, fontWeight: 700, letterSpacing: "-0.02em", lineHeight: 1.25, color: SLIDE.teal }}>{figure}</div>
+        {beside && <div style={{ fontSize: 18 * u, fontWeight: 600, lineHeight: 1.4, color: SLIDE.body }}>{beside}</div>}
+        {share !== null && Number.isFinite(share) && (
+          <div style={{ marginTop: 14 * u, height: 12 * u, background: "#E8EEF2", borderRadius: 999, overflow: "hidden" }}>
+            <div style={{ width: `${Math.max(1, Math.min(100, share))}%`, height: "100%", borderRadius: 999, background: SLIDE.teal }} />
+          </div>
+        )}
+      </div>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontSize: 32 * u, fontWeight: 700, letterSpacing: "-0.01em", lineHeight: 1.3, color: SLIDE.ink }}>{clip(h.headline || h.statement, 130)}</div>
+        {h.meaning && <div style={{ marginTop: 12 * u, fontSize: 23 * u, lineHeight: 1.45, color: SLIDE.body }}>{clip(h.meaning, 200)}</div>}
+        <div style={{ marginTop: 14 * u, fontSize: 16 * u, lineHeight: 1.4, color: SLIDE.muted }}>{clip([h.caption, h.credit].filter(Boolean).join("  ·  "), 150)}</div>
+      </div>
+    </div>
+  );
 }
 
 function SourceChip({ evidence, providers, u, label, providerId: id }: Ctx & { label: string; providerId?: string }) {
@@ -260,14 +276,14 @@ function Bars({ title, rows, color, u, max }: { title: string; rows: Competitive
 }
 
 /** One partner chart, the same bars as on the plan (partnerCharts.chartGeometry). */
-function ChartSlide({ ctx, chart }: { ctx: Ctx; chart: PartnerChart }) {
+function ChartSlide({ ctx, chart, eyebrowText }: { ctx: Ctx; chart: PartnerChart; eyebrowText: string }) {
   const { u, layout } = ctx;
   const { average, bars } = chartGeometry(chart);
   const index = average !== null;
   const barHeight = chart.points.length <= 4 ? 34 : 26;
   return (
     <>
-      <HeaderCard ctx={ctx} eyebrowText="What the data shows" title={clip(chart.title, 90)} meta={chartCaption(chart)} source={{ label: chart.providerLabel, provider: chart.provider }} />
+      <HeaderCard ctx={ctx} eyebrowText={eyebrowText} title={clip(chart.title, 90)} meta={chartCaption(chart)} source={{ label: chart.providerLabel, provider: chart.provider }} />
       <div style={card(u, { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: 20 * u, padding: 44 * u })}>
         <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-evenly" }}>
           {chart.points.map((p, i) => (

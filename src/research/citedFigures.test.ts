@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { figureCounts, figureUse } from "./citedFigures";
+import { figureUse } from "./citedFigures";
 import { withoutInternalResearch } from "./partnerShare";
 import { buildPartnerDossier, normalizePins, partnerRulesFor, scrubForAdvertiser, MAX_PINNED_FIGURES, type PlanFigure, type ResearchDataset, type ResearchFact } from "./partnerData";
 
@@ -99,10 +99,9 @@ test("a share link carries only the cited figures, and no pins", () => {
   assert.deepEqual(figureUse(p)!.missedPins.map((f) => f.id), ["secret"]);
 });
 
-test("a plan from before figures were kept keeps its earlier wording", () => {
+test("a plan from before figures were kept has no record of what it cites", () => {
   const p = plan([], {}, { figures: undefined, factCount: 40 });
   assert.equal(figureUse(p), null);
-  assert.deepEqual([figureCounts(p.partnerEvidence, null).total, figureCounts(p.partnerEvidence, null).label], [40, "verified data points"]);
 });
 
 // ---- pins, and what another client's research may carry ----

@@ -1100,12 +1100,19 @@ export interface PartnerResearchPreview {
   proposals: Array<import("../research/partnerReinforcement").AllocationProposal & { changes: Array<{ kind: string; label: string; before: string; after: string; channelId?: string }> }>;
   competitive: import("../research/partnerReinforcement").CompetitiveLandscape | null;
   charts?: import("../research/partnerCharts").PartnerChart[];
-  errors: { narrative: string | null; proposals: string | null; competitive: string | null; charts?: string | null };
+  highlights?: import("../research/planHighlights").PartnerHighlight[];
+  proof?: import("../research/partnerProof").PartnerProof[];
+  errors: { highlights?: string | null; narrative: string | null; proposals: string | null; competitive: string | null; charts?: string | null };
 }
 
 /** Prepares partner research for a finished plan: rewritten narrative, landscape, budget moves. Changes nothing. */
 export async function previewPartnerResearch(planId: string, body: { expectedRevision: number; datasetIds: string[]; pinned: string[] }): Promise<PartnerResearchPreview> {
   return longRequest<PartnerResearchPreview>(`/api/plans/${encodeURIComponent(planId)}/partner-research/preview`, { method: "POST", body: JSON.stringify(body) });
+}
+
+/** Writes a saved plan's research highlights and proof. Saves nothing: the caller adds them to the open plan. */
+export async function findPlanHighlights(planId: string, auto: boolean): Promise<{ highlights: import("../research/planHighlights").PartnerHighlight[]; proof: import("../research/partnerProof").PartnerProof[]; figures: import("../research/partnerData").PlanFigure[] }> {
+  return longRequest(`/api/plans/${encodeURIComponent(planId)}/partner-highlights`, { method: "POST", body: JSON.stringify({ auto }) });
 }
 
 /** Saves what the planner kept from a preview, re-checked on the server against the plan as it is now. */
@@ -1118,6 +1125,8 @@ export async function applyPartnerResearch(
     narrative: PartnerResearchPreview["narrative"];
     competitive: PartnerResearchPreview["competitive"];
     charts: import("../research/partnerCharts").PartnerChart[];
+    highlights: import("../research/planHighlights").PartnerHighlight[];
+    proof: import("../research/partnerProof").PartnerProof[];
     proposals: PartnerResearchPreview["proposals"];
   },
 ): Promise<{ plan: StoredPlan; applied: string[]; stale: string[]; budgetChanges: number; missedPins?: string[] }> {
@@ -1145,6 +1154,11 @@ export function checkResearchFigures(datasetId: string): Promise<{ notInSource: 
 /** Reads the stored files again and adds what was missed. Takes minutes; reviewed figures never change. */
 export function rereadResearch(datasetId: string): Promise<{ dataset: ResearchDataset; added: number; repeats: number; overLimit: number }> {
   return longRequest(`/api/research/datasets/${encodeURIComponent(datasetId)}/reread`, { method: "POST", body: JSON.stringify({}) });
+}
+
+/** Looks for a dataset's highlights again. The ones people chose or reworded stay. */
+export async function findResearchHighlights(datasetId: string): Promise<ResearchDataset> {
+  return (await longRequest<{ dataset: ResearchDataset }>(`/api/research/datasets/${encodeURIComponent(datasetId)}/highlights`, { method: "POST", body: JSON.stringify({}) })).dataset;
 }
 
 /** Opens an original file in a new tab. The route needs the session, so it is fetched, not linked. */

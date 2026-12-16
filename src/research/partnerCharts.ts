@@ -133,7 +133,7 @@ export function figureValue(fact: Pick<ResearchFact, "figure" | "measure">): num
 
 const isMoney = (figure: string) => /\$|\busd\b|dollars?\b/i.test(figure);
 /** What the number counts, so "$" is never charted beside "%". */
-const unitOf = (figure: string) => isMoney(figure) ? "$" : /%|percent/i.test(figure) ? "%" : figure.toLowerCase().replace(/[\d,.]+/g, "").replace(/\b(?:trillion|billion|million|thousand|tn|bn|mm|[bmk])\b/g, "").replace(/index/g, "").trim();
+export const unitOf = (figure: string) => isMoney(figure) ? "$" : /%|percent/i.test(figure) ? "%" : figure.toLowerCase().replace(/[\d,.]+/g, "").replace(/\b(?:trillion|billion|million|thousand|tn|bn|mm|[bmk])\b/g, "").replace(/index/g, "").trim();
 const displayOf = (fact: ResearchFact, value: number) =>
   fact.measure === "index" ? String(value) : isMoney(fact.figure) ? value >= 1e10 ? `$${(value / 1e9).toFixed(1)}B` : formatSpend(value) : fact.figure.trim();
 
@@ -155,7 +155,7 @@ const tokens = (text: string) => ({
   numbers: (text.toLowerCase().match(/\d[\d,.]*k?/g) ?? []).map((n) => n.replace(/[,.]+$/, "").replace(/,/g, "")),
 });
 
-const isNegative = (text: string) => /\b(?:not|no|never|without|none|neither|unlikely|unsure|undecided|unaware)\b|n['’]t\b/i.test(text);
+export const isNegative = (text: string) => /\b(?:not|no|never|without|none|neither|unlikely|unsure|undecided|unaware)\b|n['’]t\b/i.test(text);
 
 /** A statement without its place and its own figure: what was asked and answered. */
 function asked(fact: ResearchFact): string {
@@ -163,6 +163,12 @@ function asked(fact: ResearchFact): string {
   if (fact.geography) text = text.split(fact.geography).join(" ");
   const place = placeName(fact.geography);
   return place ? text.replace(new RegExp(`(?<!\\w)${place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)`, "gi"), " ") : text;
+}
+/** The numbers in a figure's sentence other than its own value: "under 35", "next 12 months". */
+export function numbersAsked(fact: ResearchFact): string {
+  const left = tokens(fact.statement).numbers;
+  for (const own of tokens(fact.figure).numbers) if (left.includes(own)) left.splice(left.indexOf(own), 1);
+  return left.sort().join("|");
 }
 const statementWords = (fact: ResearchFact) => {
   const places = topicWords(fact.geography);
@@ -223,8 +229,11 @@ const largest = <T,>(groups: T[][]): T[] => groups.reduce((best, g) => (g.length
 const placeLabel = (geography: string) => geography.replace(/\s*\bDMA\b/i, "").trim();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** One chart from figures someone chose, or null when they do not make a fair comparison. */
-function buildChart(kind: PartnerChartKind, title: string, chosen: Array<ChartFact & { label: string }>, options: { planAdvertiser: string; providers?: PartnerProvider[]; id: string }): PartnerChart | null {
+/**
+ * One chart from figures someone chose, or null when they do not make a fair comparison. Unreviewed
+ * figures are drawn only in the library (includePending), never on a plan.
+ */
+export function buildChart(kind: PartnerChartKind, title: string, chosen: Array<ChartFact & { label: string }>, options: { planAdvertiser: string; providers?: PartnerProvider[]; id: string; includePending?: boolean }): PartnerChart | null {
   const seen = new Set<string>();
   let points: Candidate[] = [];
   for (const { fact, dataset, label } of chosen) {
@@ -232,7 +241,7 @@ function buildChart(kind: PartnerChartKind, title: string, chosen: Array<ChartFa
     const name = kind === "markets" ? placeLabel(fact.geography) : scrubForAdvertiser(label.trim(), dataset.advertiserName, options.planAdvertiser).slice(0, 48);
     // A point about the client this research was made for has no place in another client's plan.
     const aboutOther = scrubForAdvertiser(fact.statement, dataset.advertiserName, options.planAdvertiser) !== fact.statement;
-    if (value === null || !name || aboutOther || fact.status !== "approved" || fact.measure === "spend") continue;
+    if (value === null || !name || aboutOther || !(fact.status === "approved" || (options.includePending && fact.status === "pending")) || fact.measure === "spend") continue;
     if (kind === "index" ? fact.measure !== "index" : kind === "shares" ? fact.measure !== "share" : fact.measure === "rank") continue;
     if (kind === "markets" && (isNationalPlace(placeName(fact.geography)) || /portfolio|\ball\b|\btotal\b|combined/i.test(fact.geography))) continue;
     if (seen.has(fact.id) || seen.has(name.toLowerCase())) continue;

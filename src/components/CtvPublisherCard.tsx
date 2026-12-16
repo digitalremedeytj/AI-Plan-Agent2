@@ -8,6 +8,8 @@ interface CtvPublisherCardProps {
   className?: string;
   /** A justification for this publisher is being written (a planner just added it). */
   isWritingRationale?: boolean;
+  /** The partner figure behind this choice, when there is one. */
+  proof?: React.ReactNode;
 }
 
 export const CtvPublisherCard: React.FC<CtvPublisherCardProps> = ({
@@ -15,6 +17,7 @@ export const CtvPublisherCard: React.FC<CtvPublisherCardProps> = ({
   logoSrc,
   className = '',
   isWritingRationale = false,
+  proof,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const rationale = publisherRationale(pub);
@@ -92,6 +95,7 @@ export const CtvPublisherCard: React.FC<CtvPublisherCardProps> = ({
           <p>{rationale}</p>
         </div>
       )}
+      {proof}
     </div>
   );
 };

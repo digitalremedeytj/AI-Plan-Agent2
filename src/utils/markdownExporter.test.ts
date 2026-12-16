@@ -3,6 +3,7 @@ import test from "node:test";
 import { exportProfileToMarkdown } from "./markdownExporter";
 import { geoSnapshotFromBrief } from "../planning/geoFootprint";
 import { rfpStrategy } from "../planning/testing/rfpPlans";
+import { proofPlaces } from "../research/partnerProof";
 import { combinedPlan } from "../planning/planChannels";
 
 // Every other section is hidden, so the test needs only what the learnings section reads.
@@ -60,10 +61,31 @@ const partnerEvidence = {
 
 test("the export credits the data partners and their competitive figures, as the plan shows them", () => {
   const md = exportProfileToMarkdown(profile({ partnerEvidence }), false, false);
-  assert.match(md, /## Data Partners\n\nBuilt on licensed research from MediaRadar: 40 verified data points/);
-  assert.match(md, /- \*\*MediaRadar\*\*: Competitor spend by market\. \(Boston, MA · 40 data points\)/, "a reviewer's note in place of a period is left out");
+  assert.match(md, /## Data Partners\n\n\*\*Sources\.\*\*/);
+  assert.match(md, /- \*\*MediaRadar\*\*: Competitor spend by market\. \(Boston, MA\)/, "a reviewer's note in place of a period is left out");
   assert.match(md, /\*\*Spend by competitor\*\*: Xfinity \$6\.89M; T-Mobile \$5\.87M; Spectrum \$1\.49M/);
   assert.match(md, /\| Boston, MA \| Xfinity \| 61% \| — \|/);
+});
+
+test("the export leads with what the research says, with each value as the partner gave it", () => {
+  const base = { id: "h", meaning: "Supports using CTV here.", supports: { section: "channels", item: "gone", label: "CTV" }, statement: "45% of residents cite cost.", caption: "Residents · Detroit", datasetId: "d1", provider: "mediaradar", credit: "MediaRadar", shownIds: ["a"], factIds: ["a"] };
+  const highlights = [
+    { ...base, headline: "Cost matters to residents", visual: { kind: "average", index: 130, shareText: "45%" } },
+    { ...base, id: "h2", headline: "Nevada leads", supports: undefined, meaning: "", visual: { kind: "compare", chart: { kind: "markets", points: [{ label: "Nevada", display: "$15.8B", value: 1 }] } } },
+    { ...base, id: "h3", headline: "Secret finding", hidden: true, visual: { kind: "number", display: "#3" } },
+  ];
+  const md = exportProfileToMarkdown(profile({ partnerEvidence: { ...partnerEvidence, highlights } }), false, false);
+  assert.match(md, /## What the Research Says\n\n### Cost matters to residents\n\n\*\*45%, 1\.3x average\*\*/);
+  assert.match(md, /\| Nevada \| \$15\.8B \|/);
+  assert.doesNotMatch(md, /Secret finding|Supports using CTV/, "hidden, or about a channel the plan does not have");
+});
+
+test("the export puts a figure beside the point it backs up, and leaves out hidden proof", () => {
+  const base = { target: { section: "insights", item: "takeaway", label: "Takeaway 1" }, sentence: "Residents choose on cost.", figures: [{ display: "45%", note: "1.3x average", statement: "45% of residents cite cost.", caption: "Residents · Detroit" }], datasetId: "d1", provider: "mediaradar", credit: "MediaRadar", factIds: ["a"], shownIds: ["a"] };
+  const shown = proofPlaces(profile()).find((p) => p.key === "insights/takeaway/0")!.target;
+  const md = exportProfileToMarkdown(profile({ partnerEvidence: { ...partnerEvidence, proof: [{ ...base, id: "p1", target: shown }, { ...base, id: "p2", target: shown, sentence: "Secret.", hidden: true }] } }), false, false);
+  assert.match(md, /1\. \*\*A takeaway\.\*\*\n   - \*\*Supported by MediaRadar\*\*: Residents choose on cost\. \*45% of residents cite cost\. · 45%, 1\.3x average/);
+  assert.doesNotMatch(md, /Secret/);
 });
 
 test("data partner sections hidden from the client stay out of the export", () => {

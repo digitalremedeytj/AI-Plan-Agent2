@@ -14,6 +14,8 @@ import { isNationalPlace, placeName, topicWords } from "./factRelevance";
 import { isPersonaShared } from "./personaVisibility";
 import { partnerForSource, type PartnerEvidence, type PlanFigure } from "./partnerData";
 import { parseFigure } from "./partnerReinforcement";
+import { clientHighlights } from "./planHighlights";
+import { clientProof } from "./partnerProof";
 import { COMPETITIVE_SECTION, DATA_PARTNERS_SECTION, PARTNER_CHARTS_SECTION } from "./partnerSections";
 
 export interface CitedPlace {
@@ -299,6 +301,20 @@ export function figureUse(profile: any): FigureUse | null {
     }
   }
 
+  for (const h of clientHighlights(profile)) {
+    for (const id of h.shownIds) {
+      const c = all.find((x) => x.figure.id === id);
+      if (c) found(c, { section: DATA_PARTNERS_SECTION, label: "What the research says" });
+    }
+  }
+
+  for (const { proof, place } of clientProof(profile)) {
+    for (const id of proof.shownIds) {
+      const c = all.find((x) => x.figure.id === id);
+      if (c) found(c, { section: place.target.section, label: `Proof: ${place.target.label}` });
+    }
+  }
+
   const cited = evidence.figures.filter((f) => places.has(f.id)).map((figure) => ({ figure, places: places.get(figure.id)! }));
   // Figures the plan argues with come before those that only fill a row of the competitive panel.
   const inProse = (c: CitedFigure) => c.places.some((p) => p.section !== COMPETITIVE_SECTION && p.section !== PARTNER_CHARTS_SECTION);
@@ -307,24 +323,6 @@ export function figureUse(profile: any): FigureUse | null {
   const byDataset: Record<string, number> = {};
   for (const { figure } of cited) byDataset[figure.datasetId] = (byDataset[figure.datasetId] ?? 0) + 1;
   return { cited, uncited, missedPins: uncited.filter((f) => evidence.pinned?.includes(f.id)), byDataset };
-}
-
-/**
- * What the client reads about how many figures the plan uses. A plan from before the figures were
- * kept can only say how many it was built with, so it keeps its earlier wording.
- */
-export function figureCounts(evidence: PartnerEvidence, use: FigureUse | null) {
-  const total = use ? use.cited.length : evidence.factCount;
-  return {
-    total,
-    label: use ? `partner figure${total === 1 ? "" : "s"} cited across this plan` : `verified data point${total === 1 ? "" : "s"}`,
-    /** One dataset's count, or "" when the plan cites none of its figures. */
-    forDataset: (d: PartnerEvidence["datasets"][number]): string => {
-      if (!use) return `${d.factCount} data point${d.factCount === 1 ? "" : "s"}`;
-      const n = use.byDataset[d.id] ?? 0;
-      return n ? `${n} figure${n === 1 ? "" : "s"} cited` : "";
-    },
-  };
 }
 
 /** The planner's notice for each pinned figure the finished plan does not use. */

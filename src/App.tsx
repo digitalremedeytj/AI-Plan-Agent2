@@ -101,7 +101,10 @@ import { AddPartnerResearchModal } from "./components/AddPartnerResearchModal";
 import { PartnerChartsPanel } from "./components/PartnerChartsPanel";
 import { figureUse } from "./research/citedFigures";
 import type { PartnerChart } from "./research/partnerCharts";
-import { PARTNER_CHARTS_SECTION } from "./research/partnerSections";
+import { clientHighlights, mergePlanHighlights, withPlanHighlights, type PartnerHighlight } from "./research/planHighlights";
+import { keepProof, mergeProof, personaItem, placeProof, type PartnerProof, type PlacedProof } from "./research/partnerProof";
+import { ProofLine } from "./components/ProofLine";
+import { PARTNER_CHARTS_SECTION, PARTNER_PROOF_SECTION } from "./research/partnerSections";
 import { normalizePins } from "./research/partnerData";
 import { DataPartnersExportModal } from "./components/DataPartnersExportModal";
 import type { PartnerSlideKind } from "./research/partnerSlides";
@@ -1308,7 +1311,10 @@ export default function App() {
   const [briefError, setBriefError] = useState<string | null>(null);
   const briefRequestTokenRef = React.useRef(0);
   const executiveBriefDirtyRef = React.useRef(false);
+  const requestPlanHighlightsRef = React.useRef<(planId: string, auto: boolean) => Promise<void>>(async () => {});
   const [autoBriefToken, setAutoBriefToken] = useState<number | null>(null);
+  /** A new plan ready for its highlights and proof. */
+  const [autoHighlightsPlanId, setAutoHighlightsPlanId] = useState<string | null>(null);
 
   // Derived QA audit state from logs
   const isQAStarted = researchLogs.some(log => 
@@ -1538,12 +1544,14 @@ export default function App() {
         } else {
           setProfileData(rawProfile);
         }
+        let segmentsDone: Promise<void> = Promise.resolve();
         if (rawProfile) {
           // The executive brief follows the segments, because its audience section is built on
           // them. It runs whether or not the segments succeed.
           const briefToken = briefRequestTokenRef.current;
           if (rawProfile.channelStrategy?.mediaPlan?.channels?.length && !rawProfile.executiveBrief) setBriefStatus("loading");
-          requestSegmentsRef.current("initial", rawProfile).finally(() => {
+          segmentsDone = requestSegmentsRef.current("initial", rawProfile);
+          segmentsDone.finally(() => {
             // Picked up by an effect, so the brief reads the profile after the segments render.
             if (briefToken === briefRequestTokenRef.current) setAutoBriefToken(briefToken);
           });
@@ -1554,7 +1562,13 @@ export default function App() {
         if (draftId && adoptDraftRef.current) {
           setActiveSavedId(draftId);
           api.getPlan(draftId)
-            .then((plan) => { markPlanPersisted(plan); return refreshPlans(); })
+            .then((plan) => {
+              markPlanPersisted(plan);
+              // After delivery, from the saved plan: it reads the text QA left and costs the run nothing.
+              // After the segments too, since a figure may back one up.
+              if (rawProfile?.partnerEvidence?.figures?.length) void segmentsDone.catch(() => undefined).finally(() => setAutoHighlightsPlanId(draftId));
+              return refreshPlans();
+            })
             .catch((err) => console.error("Could not open the auto-saved draft:", err));
         } else if (draftId) {
           refreshPlans().catch(() => undefined);
@@ -2250,6 +2264,31 @@ export default function App() {
   const handleChangePartnerCharts = (charts: PartnerChart[]) => {
     setProfileData((prev) => (prev?.partnerEvidence ? { ...prev, partnerEvidence: { ...prev.partnerEvidence, charts } } : prev));
   };
+  const handleChangeHighlights = (highlights: PartnerHighlight[]) => {
+    setProfileData((prev) => (prev?.partnerEvidence ? { ...prev, partnerEvidence: { ...prev.partnerEvidence, highlights } } : prev));
+  };
+  const changeProof = (update: (proof: PartnerProof[]) => PartnerProof[]) => {
+    setProfileData((prev) => (prev?.partnerEvidence ? { ...prev, partnerEvidence: { ...prev.partnerEvidence, proof: update(prev.partnerEvidence.proof ?? []) } } : prev));
+  };
+  // Which partner figure backs up each part of the plan, worked out from the plan as it reads now.
+  const proofByPlace = React.useMemo(() => placeProof(profileData, isShareView ? "client" : "team"), [profileData, isShareView]);
+  /** The proof beside one part of the plan, or nothing. `place` is a key from partnerProof's proofPlaces. */
+  const proofAt = (place: string, { className = "mt-3", named = false } = {}): React.ReactNode => {
+    const proofs: PlacedProof[] | undefined = proofByPlace.get(place);
+    if (!proofs) return null;
+    return (
+      <div data-proof={place} className={className}>
+        <ProofLine
+          proofs={proofs}
+          isShareView={isShareView}
+          allHidden={hiddenSections.has(PARTNER_PROOF_SECTION)}
+          label={named ? proofs[0].place.target.label : undefined}
+          onChange={isShareView ? undefined : (id, next) => changeProof((list) => (next ? list.map((p) => (p.id === id ? { ...p, ...next } : p)) : list.filter((p) => p.id !== id)))}
+          onKeep={isShareView ? undefined : (placed) => changeProof((list) => list.map((p) => (p.id === placed.proof.id ? keepProof(placed) : p)))}
+        />
+      </div>
+    );
+  };
   const isCompetitiveHidden = hiddenSections.has(COMPETITIVE_SECTION);
   const competitive = profileData?.partnerEvidence?.competitive ?? null;
   // The partners with the logos an admin has now (a share link gets them from the share response).
@@ -2420,6 +2459,38 @@ export default function App() {
       setBriefStatus("error");
     }
   };
+
+  // What the partner research says about this plan. Written from the plan as saved, so pending edits
+  // are saved first, and added to whatever the planner has changed by the time it arrives.
+  const [highlightsFor, setHighlightsFor] = useState<string | null>(null);
+  const [highlightsError, setHighlightsError] = useState<string | null>(null);
+  React.useEffect(() => { setHighlightsError(null); }, [activeSavedId]);
+  const requestPlanHighlights = async (planId: string, auto: boolean) => {
+    if (isShareView) return;
+    setHighlightsFor(planId);
+    setHighlightsError(null);
+    try {
+      await queueAutoSave(planId);
+      const { highlights, proof, figures } = await api.findPlanHighlights(planId, auto);
+      // The planner has opened another plan: this one keeps its Find highlights button.
+      if (rationalePlanRef.current !== planId) return;
+      setProfileData((prev) => (prev?.partnerEvidence
+        ? { ...prev, partnerEvidence: withPlanHighlights(prev.partnerEvidence, mergePlanHighlights(prev.partnerEvidence.highlights, highlights), figures, mergeProof(prev.partnerEvidence.proof, proof)) }
+        : prev));
+    } catch (err: any) {
+      console.error("Could not find the plan's research highlights:", err);
+      if (rationalePlanRef.current === planId) setHighlightsError(err?.message || "The highlights could not be found. Try again in a minute.");
+    } finally {
+      setHighlightsFor((current) => (current === planId ? null : current));
+    }
+  };
+  requestPlanHighlightsRef.current = requestPlanHighlights;
+  // In an effect, so the segments that just arrived are on the profile it saves first.
+  React.useEffect(() => {
+    if (!autoHighlightsPlanId) return;
+    setAutoHighlightsPlanId(null);
+    if (rationalePlanRef.current === autoHighlightsPlanId) void requestPlanHighlightsRef.current(autoHighlightsPlanId, true);
+  }, [autoHighlightsPlanId]);
 
   // The first brief of a new run, once its segments have rendered.
   React.useEffect(() => {
@@ -7582,11 +7653,13 @@ export default function App() {
                     </div>
                     <h3 className="text-lg font-display font-bold text-slate-900 leading-snug mb-3">Audience Overview</h3>
                     <PlanText text={profileData.intro} className="text-slate-600 text-sm leading-relaxed font-medium" />
+                    {proofAt("intro/intro")}
 
                     {profileData.audienceAnalysis && profileData.audienceAnalysis.trim() && (
                       <div className="mt-5 pt-5 border-t border-slate-100">
                         <h3 className="text-lg font-display font-bold text-slate-900 leading-snug mb-3">Audience Analysis</h3>
                         <PlanText text={profileData.audienceAnalysis} className="text-slate-600 text-sm leading-relaxed font-medium" />
+                        {proofAt("intro/audienceAnalysis")}
                       </div>
                     )}
                   </div>
@@ -7914,6 +7987,8 @@ export default function App() {
                                   </div>
                                 </div>
 
+                                {proofAt(`personas/${personaItem(persona.name)}`)}
+
                                 {/* Media & Shopping Habits and Narrative (Collapsible) */}
                                 {isExpanded && (
                                   <div className="mt-3.5 space-y-3 pt-3 border-t border-slate-100">
@@ -8000,6 +8075,7 @@ export default function App() {
                 onHoverSegment={setHoveredSegment}
                 isInactive={isSegmentsHidden}
                 onToggleActive={(inactive) => handleToggleSectionActive("segments", inactive)}
+                proofFor={(segment) => proofAt(`segments/${segment.id}`, { className: "", named: true })}
               />
 
                 {/* 3. Key Insights & Recommendations (Combined & Collapsible) */}
@@ -8079,9 +8155,12 @@ export default function App() {
                               <span className="w-5.5 h-5.5 rounded-full bg-emerald-50 text-emerald-700 font-bold font-mono text-[10px] flex items-center justify-center shrink-0 mt-0.5">
                                 0{idx + 1}
                               </span>
-                              <p className="text-xs text-slate-600 leading-relaxed font-medium">
-                                {takeaway}
-                              </p>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs text-slate-600 leading-relaxed font-medium">
+                                  {takeaway}
+                                </p>
+                                {proofAt(`insights/takeaway/${idx}`)}
+                              </div>
                             </div>
                           ))}
                         </div>
@@ -8109,6 +8188,7 @@ export default function App() {
                                 <p className="text-[11px] text-slate-500 leading-normal">
                                   <strong className="text-slate-600">Justification: </strong> {rec.why}
                                 </p>
+                                {proofAt(`insights/recommendation/${idx}`)}
                               </div>
                               <div className="text-[9px] font-mono text-slate-400 mt-2 pt-2 border-t border-slate-100 uppercase tracking-wider">
                                 Channels: {rec.channels}
@@ -8165,6 +8245,7 @@ export default function App() {
                     isHidden={isGeoHidden}
                     isShareView={isShareView}
                     onToggleHidden={handleToggleSectionActive}
+                    proofFor={(marketId) => proofAt(`geo/${marketId}`, { className: "", named: true })}
                   />
                 )}
 
@@ -8240,6 +8321,7 @@ export default function App() {
                               pub={pub}
                               logoSrc={getPublisherLogo(pub.publisher, ctvPublishers)}
                               isWritingRationale={writingRationaleKeys.includes(publisherKey(pub.publisher))}
+                              proof={proofAt(`domainAffinity/${publisherKey(pub.publisher)}`)}
                             />
                           ))}
                         </div>
@@ -8346,6 +8428,7 @@ export default function App() {
                                     <p className="text-xs text-slate-600 leading-relaxed mb-4">
                                       {profileData.browserAndReach.overview}
                                     </p>
+                                    {proofAt("domainAffinity/overview")}
                                   </div>
                                 </div>
                               </div>
@@ -8416,6 +8499,7 @@ export default function App() {
                                 pub={pub}
                                 logoSrc={getPublisherLogo(pub.publisher, ctvPublishers)}
                                 isWritingRationale={writingRationaleKeys.includes(publisherKey(pub.publisher))}
+                                proof={proofAt(`domainAffinity/${publisherKey(pub.publisher)}`)}
                               />
                             ))}
                           </div>
@@ -8521,6 +8605,7 @@ export default function App() {
                                   <p className="text-xs text-slate-600 leading-relaxed mb-4">
                                     {profileData.browserAndReach.overview}
                                   </p>
+                                  {proofAt("domainAffinity/overview")}
                                 </div>
                               </div>
                             </div>
@@ -8614,6 +8699,7 @@ export default function App() {
                                 <p className="text-xs text-slate-600 leading-relaxed">
                                   {profileData.deviceTypeIndex.overview}
                                 </p>
+                                {proofAt("deviceShare/overview")}
                               </div>
                             </div>
                           </div>
@@ -8695,6 +8781,7 @@ export default function App() {
                           <p className="text-xs text-slate-600 leading-relaxed mb-6">
                             {profileData.demographics.overview}
                           </p>
+                          {proofAt("demographics/overview")}
 
                           {/* 3 Columns with 3 Charts */}
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-6">
@@ -8813,6 +8900,7 @@ export default function App() {
                                 <p className="text-xs text-slate-600 leading-relaxed mb-4">
                                   {profileData.temporalPatterns.overview}
                                 </p>
+                                {proofAt("temporal/overview")}
                               </div>
                               <div className="bg-slate-50 rounded-xl border border-slate-100 p-3.5 text-[11px] text-slate-500">
                                 <span className="text-[10px] uppercase font-mono text-indigo-600 font-bold block mb-1">Persona Activation Notes</span>
@@ -8853,6 +8941,7 @@ export default function App() {
                     data={profileData.channelStrategy}
                     ctvPublishers={profileData.ctvPublishers ?? []}
                     internalOnly={internalOnlyVisibility}
+                    proofFor={(channelId) => proofAt(`channels/${channelId}`)}
                     onChangeBudgetStrategy={handleChangeBudgetStrategy}
                     onUploadMediaPlan={activeSavedId ? () => setIsPlanUploadOpen(true) : undefined}
                     contentStatus={activeSavedId ? { ...contentRefresh, outOfDate: isNarrativeOutOfDate } : undefined}
@@ -8877,6 +8966,7 @@ export default function App() {
                 {/* Data Partners research and its competitive landscape, just above the Executive Summary */}
                 {partnerEvidence && partnerEvidence.datasets.length > 0 && (!isShareView || !isDataPartnersHidden) && (
                   <DataPartnersPanel
+                    profile={profileData}
                     evidence={partnerEvidence}
                     use={partnerFigureUse}
                     liveProviders={partnerProviders}
@@ -8885,6 +8975,10 @@ export default function App() {
                     onToggleHidden={handleToggleSectionActive}
                     onUpdate={activeSavedId ? () => setIsPartnerResearchOpen(true) : undefined}
                     onExport={() => setPartnerExportKind("partners")}
+                    onChangeHighlights={isShareView ? undefined : handleChangeHighlights}
+                    onFind={activeSavedId && partnerEvidence.figures ? () => requestPlanHighlights(activeSavedId, false) : undefined}
+                    finding={highlightsFor !== null && highlightsFor === activeSavedId}
+                    findError={highlightsError}
                   />
                 )}
 
@@ -10370,8 +10464,7 @@ export default function App() {
 
       {partnerExportKind && partnerEvidence && (
         <DataPartnersExportModal
-          evidence={partnerEvidence}
-          use={partnerFigureUse}
+          evidence={{ ...partnerEvidence, highlights: clientHighlights(profileData) }}
           providers={partnerSlideProviders}
           hidden={{ dataPartners: isDataPartnersHidden, competitive: isCompetitiveHidden, charts: isPartnerChartsHidden }}
           advertiserName={advertiserName}
@@ -10388,6 +10481,8 @@ export default function App() {
           brief={researchBrief}
           currentPins={partnerEvidence?.pinned || []}
           currentCharts={partnerCharts.length}
+          currentHighlights={partnerEvidence?.highlights?.length ?? 0}
+          currentProof={partnerEvidence?.proof?.length ?? 0}
           currentDatasetIds={(partnerEvidence?.datasets || []).map((d) => d.id)}
           getRevision={async () => {
             await queueAutoSave(activeSavedId);

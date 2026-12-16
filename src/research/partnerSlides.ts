@@ -4,15 +4,23 @@
 // re-types numbers and redraws logos. Pure, so the rules are tested without rendering.
 
 import type { PartnerEvidence } from "./partnerData";
-import { CHART_KIND_LABELS } from "./partnerCharts";
+import { CHART_KIND_LABELS, type PartnerChart } from "./partnerCharts";
 
 /** A chart's slide is named by its place among the charts the client sees. */
 export type ChartSlideKind = `chart-${number}`;
-export type PartnerSlideKind = "partners" | "competitors" | "markets" | ChartSlideKind;
+/** A comparison highlight's slide, named by its place among the highlights. */
+export type HighlightSlideKind = `highlight-${number}`;
+export type PartnerSlideKind = "partners" | "competitors" | "markets" | ChartSlideKind | HighlightSlideKind;
 
 /** The charts that get a slide: the ones not hidden, in the planner's order. */
 export const slideCharts = (evidence: PartnerEvidence) => (evidence.charts || []).filter((c) => !c.hidden);
-export const chartOfSlide = (evidence: PartnerEvidence, kind: PartnerSlideKind) => kind.startsWith("chart-") ? slideCharts(evidence)[Number(kind.slice(6))] ?? null : null;
+/** The highlights that fit on the first slide: the strongest three. */
+export const slideHighlights = (evidence: PartnerEvidence) => (evidence.highlights || []).filter((h) => !h.hidden).slice(0, 3);
+export function chartOfSlide(evidence: PartnerEvidence, kind: PartnerSlideKind): PartnerChart | null {
+  if (kind.startsWith("chart-")) return slideCharts(evidence)[Number(kind.slice(6))] ?? null;
+  const highlight = kind.startsWith("highlight-") ? (evidence.highlights || []).filter((h) => !h.hidden)[Number(kind.slice(10))] : undefined;
+  return highlight?.visual.kind === "compare" ? highlight.visual.chart : null;
+}
 
 export interface PartnerSlideSpec {
   kind: PartnerSlideKind;
@@ -34,7 +42,11 @@ export function partnerSlides(
   if (!evidence) return [];
   const out: PartnerSlideSpec[] = [];
   if (!hidden.dataPartners && evidence.datasets.length > 0) {
-    out.push({ kind: "partners", label: "Data partners", description: "Logos, partner figures and what each dataset measured" });
+    const highlights = (evidence.highlights || []).filter((h) => !h.hidden);
+    out.push(highlights.length > 0
+      ? { kind: "partners", label: "What the research says", description: "The top findings and what they mean for the plan" }
+      : { kind: "partners", label: "Data partners", description: "Logos and what each source measured" });
+    highlights.forEach((h, i) => { if (h.visual.kind === "compare") out.push({ kind: `highlight-${i}`, label: h.headline || h.visual.chart.title, description: "A highlight, as a chart" }); });
   }
   if (!hidden.charts) slideCharts(evidence).forEach((chart, i) => out.push({ kind: `chart-${i}`, label: chart.title, description: CHART_KIND_LABELS[chart.kind] }));
   const c = evidence.competitive;
@@ -52,7 +64,7 @@ export function partnerSlides(
 /** "gateway_fiber_data_partners_competitive_spend_16x9.png" */
 export function partnerSlideFileName(advertiser: string, kind: PartnerSlideKind | "all", ratio: string, ext: "png" | "pdf"): string {
   const base = (advertiser || "plan").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "plan";
-  const part = kind === "all" ? "data_partners" : `data_partners_${kind === "partners" ? "overview" : kind === "competitors" ? "competitive_spend" : kind === "markets" ? "markets" : `chart_${Number(kind.slice(6)) + 1}`}`;
+  const part = kind === "all" ? "data_partners" : `data_partners_${kind === "partners" ? "overview" : kind === "competitors" ? "competitive_spend" : kind === "markets" ? "markets" : kind.startsWith("highlight-") ? `highlight_${Number(kind.slice(10)) + 1}` : `chart_${Number(kind.slice(6)) + 1}`}`;
   return `${base}_${part}_${ratio.replace(":", "x")}.${ext}`;
 }
 

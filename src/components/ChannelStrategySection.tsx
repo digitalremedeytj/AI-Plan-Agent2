@@ -34,6 +34,8 @@ export interface ChannelStrategySectionProps {
    * read from the same saved plan.
    */
   internalOnly?: InternalOnlyVisibility;
+  /** The partner figure behind a media type, shown on its row. */
+  proofFor?: (channelId: string) => React.ReactNode;
   /** Re-plans with a new budget approach; rejects with a message the section shows. */
   onChangeBudgetStrategy?: (mode: BudgetStrategyMode, additionalBudget: number) => Promise<void>;
   /** Opens the upload review for a media plan on this finished plan (src/components/PlanUploadModal.tsx). */
@@ -499,6 +501,7 @@ export const ChannelStrategySection: React.FC<ChannelStrategySectionProps> = ({
   isInactive = false,
   onToggleActive,
   scoutPreview = null,
+  proofFor,
 }) => {
   // One badge per row: an allocation or removal says more than a lock on the same channel.
   const previewByChannel = new Map<string, ProposalChange>();
@@ -1037,6 +1040,7 @@ export const ChannelStrategySection: React.FC<ChannelStrategySectionProps> = ({
         )}
       </div>
 
+      {proofFor?.(channel.channelId)}
       {expandedChannels.has(channel.channelId) && uploadedLines(row)}
       {expandedChannels.has(channel.channelId) && (
         <MediaTypeDetails

@@ -16,6 +16,8 @@
 // client view), and tested in partnerData.test.ts.
 
 import type { PartnerChart } from "./partnerCharts";
+import type { PartnerHighlight } from "./planHighlights";
+import type { PartnerProof } from "./partnerProof";
 import type { CompetitiveLandscape, PartnerAllocationChange } from "./partnerReinforcement";
 import { labelingRules, labelProblem, normalizeLabels, DEFAULT_VERTICALS, type DatasetAudience, type DatasetLabels, type Vertical } from "./datasetLabels";
 import { isPeriodEnd } from "./libraryHealth";
@@ -228,9 +230,27 @@ export interface ResearchDatasetSummary {
   archived: boolean;
 }
 
+/**
+ * A finding worth knowing first (partnerHighlights.ts). Only the choice and the words are kept: what
+ * it looks like is read from its figures each time. Internal, like the title: never copied to a plan.
+ */
+export interface DatasetHighlight {
+  id: string;
+  /** The figure it is about first, then any others it rests on. */
+  factIds: string[];
+  /** Empty: the lead figure's own sentence is shown. */
+  headline: string;
+  /** Its figures belong in one chart. Labels are in the order of factIds. */
+  compare?: { kind: PartnerChart["kind"]; labels: string[] };
+  /** "person": someone chose or reworded it, so finding highlights again leaves it alone. */
+  source: "ai" | "person";
+}
+
 export interface ResearchDataset extends ResearchDatasetSummary {
   files: ResearchFileRef[];
   facts: ResearchFact[];
+  /** Absent until highlights have been looked for; empty when there was nothing worth one. */
+  highlights?: DatasetHighlight[];
 }
 
 export const toAdvertiserKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
@@ -242,7 +262,7 @@ export function countFacts(facts: ResearchFact[]): Record<FactStatus, number> {
 }
 
 export function toDatasetSummary(dataset: ResearchDataset): ResearchDatasetSummary {
-  const { files, facts, ...summary } = dataset;
+  const { files, facts, highlights: _highlights, ...summary } = dataset;
   return { ...summary, fileCount: files.length, fileHashes: files.map((f) => f.sha256), factCounts: countFacts(facts) };
 }
 
@@ -447,6 +467,10 @@ export interface PartnerEvidence {
   competitive?: CompetitiveLandscape;
   /** Up to three charts drawn from approved figures (partnerCharts.ts). */
   charts?: PartnerChart[];
+  /** What the research says that matters to this plan (planHighlights.ts). Written after the plan is delivered. */
+  highlights?: PartnerHighlight[];
+  /** Figures shown beside the parts of the plan they back up (partnerProof.ts). */
+  proof?: PartnerProof[];
   /** Budget moves the partner data argued for and a planner applied, as the client reads them. */
   allocationChanges?: PartnerAllocationChange[];
 }
@@ -736,7 +760,7 @@ export function applyDatasetEdit(
   actor: string,
   now: string,
   verticals: Vertical[] = DEFAULT_VERTICALS,
-): DatasetMetadata & { facts: ResearchFact[] } {
+): DatasetMetadata & { facts: ResearchFact[]; highlights?: DatasetHighlight[] } {
   const str = (value: unknown, fallback: string, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : fallback);
   const edits = new Map<string, any>((Array.isArray(edit?.facts) ? edit.facts : []).filter((f: any) => typeof f?.id === "string").map((f: any) => [f.id, f]));
   const facts = existing.facts.map((fact) => {
@@ -783,5 +807,26 @@ export function applyDatasetEdit(
     description: str(edit?.description, existing.description, 300),
     notes: str(edit?.notes, existing.notes ?? "", 600),
     facts,
+    ...(Array.isArray(edit?.highlights) ? { highlights: editedHighlights(existing, edit.highlights) } : existing.highlights ? { highlights: existing.highlights } : {}),
   };
+}
+
+/**
+ * The reviewer's highlights: their order, wording and removals, plus figures they starred. What an
+ * existing one rests on is not theirs to change, so it is taken from the record.
+ */
+function editedHighlights(existing: ResearchDataset, edit: any[]): DatasetHighlight[] {
+  const known = new Map((existing.highlights ?? []).map((h) => [h.id, h]));
+  const factIds = new Set(existing.facts.map((f) => f.id));
+  const seen = new Set<string>();
+  return edit.flatMap((h): DatasetHighlight[] => {
+    const id = text(h?.id, 64);
+    if (!id || seen.has(id)) return [];
+    seen.add(id);
+    const headline = text(h?.headline, 160);
+    const before = known.get(id);
+    if (before) return [headline === before.headline ? before : { ...before, headline, source: "person" }];
+    const starred = String(h?.factIds?.[0] ?? "");
+    return factIds.has(starred) ? [{ id, factIds: [starred], headline, source: "person" }] : [];
+  }).slice(0, 10);
 }

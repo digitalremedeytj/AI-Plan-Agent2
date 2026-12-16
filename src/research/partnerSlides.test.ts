@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { PartnerEvidence } from "./partnerData";
-import { clip, partnerSlideFileName, partnerSlides } from "./partnerSlides";
+import { chartOfSlide, clip, partnerSlideFileName, partnerSlides, slideHighlights } from "./partnerSlides";
 
 const evidence = (overrides: Partial<PartnerEvidence> = {}): PartnerEvidence => ({
   capturedAt: "2026-11-05T00:00:00Z",
@@ -41,4 +41,16 @@ test("slide files are named for the advertiser, the slide and the ratio", () => 
 test("long text is shortened at a word for a slide card", () => {
   assert.equal(clip("Resonate measures the composition of online adults across four DMAs", 30), "Resonate measures the…");
   assert.equal(clip("short", 30), "short");
+});
+
+test("the first slide shows the top three highlights, and each comparison has its own", () => {
+  const visual = (kind: string) => (kind === "compare" ? { kind, chart: { title: "By state", points: [] } } : { kind: "number", display: "#3" });
+  const highlights = [["a", "number"], ["b", "compare"], ["c", "number"], ["d", "compare"]].map(([id, kind]) => ({ id, headline: id, visual: visual(kind) })) as any;
+  const withThem = { ...evidence(), highlights: [{ ...highlights[0], id: "x", hidden: true }, ...highlights] };
+  assert.deepEqual(slideHighlights(withThem).map((h) => h.id), ["a", "b", "c"]);
+  const slides = partnerSlides(withThem, { dataPartners: false, competitive: true });
+  assert.deepEqual(slides.map((x) => [x.kind, x.label]), [["partners", "What the research says"], ["highlight-1", "b"], ["highlight-3", "d"]]);
+  assert.equal(chartOfSlide(withThem, "highlight-1")?.title, "By state");
+  assert.equal(partnerSlideFileName("Acme", "highlight-1", "16:9", "png"), "acme_data_partners_highlight_2_16x9.png");
+  assert.deepEqual(partnerSlides(withThem, { dataPartners: true, competitive: true }), []);
 });

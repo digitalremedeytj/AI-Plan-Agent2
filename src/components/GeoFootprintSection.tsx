@@ -33,13 +33,15 @@ interface GeoFootprintSectionProps {
   isHidden: boolean;
   isShareView: boolean;
   onToggleHidden: (sectionKey: string, inactive: boolean) => void;
+  /** The partner figure behind a market, when there is one. */
+  proofFor?: (marketId: string) => React.ReactNode;
 }
 
 /**
  * Open by default: the PDF export captures the live page, so a collapsed panel would be missing
  * from the exported plan.
  */
-export const GeoFootprintSection: React.FC<GeoFootprintSectionProps> = ({ view, insight, isHidden, isShareView, onToggleHidden }) => {
+export const GeoFootprintSection: React.FC<GeoFootprintSectionProps> = ({ view, insight, isHidden, isShareView, onToggleHidden, proofFor }) => {
   const [expanded, setExpanded] = React.useState(true);
   const isDma = view.scope === "dma";
   const showBudget = view.rows.some((row) => row.budget !== undefined);
@@ -51,7 +53,7 @@ export const GeoFootprintSection: React.FC<GeoFootprintSectionProps> = ({ view, 
   ];
 
   return (
-    <div className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
+    <div data-plan-section="geo" className={`group relative rounded-2xl border shadow-xs overflow-hidden transition-all duration-200 ${
       isHidden
         ? "border-dashed border-slate-300 bg-slate-100/70 opacity-40 hover:opacity-70"
         : "border-slate-100 bg-white hover:border-slate-200"
@@ -143,6 +145,8 @@ export const GeoFootprintSection: React.FC<GeoFootprintSectionProps> = ({ view, 
               </table>
             </div>
           </div>
+
+          {proofFor && <div className="grid gap-2 md:grid-cols-2 empty:hidden">{view.rows.map((row) => <React.Fragment key={row.id}>{proofFor(row.id)}</React.Fragment>)}</div>}
 
           {view.precision.length > 0 && (
             <div>

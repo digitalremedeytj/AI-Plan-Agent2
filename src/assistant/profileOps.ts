@@ -7,6 +7,7 @@
 
 import { AUDIENCE_TYPES, FUNNEL_EMPHASES, PRICE_TIERS } from "../research/briefOfRecord";
 import { SEGMENT_TIERS, coerceDimension, segmentKey, MAX_SEGMENT_JUSTIFICATION_LENGTH, MAX_SEGMENT_NAME_LENGTH, MAX_TOTAL_SEGMENTS } from "../research/segmentRecommendations";
+import { renamePersonaInEvidence } from "../research/partnerProof";
 import { geoSnapshotFromBrief } from "../planning/geoFootprint";
 import type { AssistantOp, ProposalChange, RejectedOp } from "./operations";
 
@@ -88,6 +89,7 @@ export function applyAudienceOps(payload: any, ops: AssistantOp[]): OpOutcome {
       // A new name is a different person: the old headshot would picture the wrong one. The old
       // portrait stays in the history, and the browser generates a new one after Apply.
       const renamed = before.name !== undefined;
+      if (renamed) renamePersonaInEvidence(profile, before.name!, persona.name);
       if (op.avatar) {
         if (op.avatar.avatarUrl) persona.avatarUrl = op.avatar.avatarUrl; else delete persona.avatarUrl;
         if (op.avatar.avatarHistory) persona.avatarHistory = op.avatar.avatarHistory; else delete persona.avatarHistory;

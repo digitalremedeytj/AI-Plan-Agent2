@@ -1,6 +1,6 @@
 # Partner Highlights and Proof: Spec
 
-**Status: decisions settled 2026-12-15. Nothing here is built.** For how partner research works today,
+**Status: decisions settled 2026-12-15. All three phases are built.** For how partner research works today,
 see [PARTNER_RESEARCH_GUIDE.md](PARTNER_RESEARCH_GUIDE.md).
 
 Partner research is in a plan to justify its decisions. Today the Data Partners section mostly shows
@@ -152,9 +152,9 @@ the list below and opens the source file beside it, as clicking a figure does no
 Library highlights are internal, like dataset titles. Their words are never copied into a plan.
 
 **Done when:**
-- [ ] Each dataset in our local library gets sensible highlights, or none, with no code specific to it.
-- [ ] An upload whose highlight step fails still saves, and the button recovers it.
-- [ ] Rejecting, correcting and starring figures changes the highlights as described.
+- [x] Each dataset in our local library gets sensible highlights, or none, with no code specific to it.
+- [x] An upload whose highlight step fails still saves, and the button recovers it.
+- [x] Rejecting, correcting and starring figures changes the highlights as described.
 
 ## 5. Phase 2: highlights in the plan
 
@@ -232,13 +232,14 @@ keeps its own slide, as charts do now. Values are drawn by code, never by an ima
 exports the same content as text and tables.
 
 **Done when:**
-- [ ] Every value shown equals an approved figure, on the plan, share link, slides and Markdown.
-- [ ] A plan with only one usable figure shows one complete highlight.
-- [ ] A hidden highlight, and any figure only it used, is absent from the share response.
-- [ ] Existing plans open without errors and keep their charts.
-- [ ] Generation takes no longer than it does today, in normal and Quick mode.
-- [ ] A failed step leaves a complete plan and a button to try again.
-- [ ] No highlight draws the same comparison as a visible chart.
+- [x] Every value shown equals an approved figure, on the plan, share link, slides and Markdown.
+- [x] A plan with only one usable figure shows one complete highlight.
+- [x] A hidden highlight, and any figure only it used, is absent from the share response.
+- [x] Existing plans open without errors and keep their charts.
+- [x] Generation takes no longer than it does today, in normal and Quick mode. (The step starts after
+  the plan is delivered and saved. Run for real in Quick mode only.)
+- [x] A failed step leaves a complete plan and a button to try again.
+- [x] No highlight draws the same comparison as a visible chart.
 
 ## 6. Phase 3: proof next to each decision
 
@@ -279,8 +280,9 @@ Media types show their proof on the row itself, without opening the details.
 ### 6.2 How it is chosen
 
 Proof comes from the same AI call as the highlights, so the two agree. The AI is given every item that
-may have proof, numbered, and returns the item, up to two figures and one sentence. It is told that
-most items will have none. The checks in 5.2 apply, plus:
+may have proof, numbered, and returns the item, up to two figures and one sentence. It is told to
+leave an item empty rather than force one, and to name the best objection to each figure before judging
+whether it fits. The checks in 5.2 apply, plus:
 
 - **It must back up what the item says.** A figure that argues against it is left off, not reworded.
 - **It must be about the same thing**, judged by the kind of item:
@@ -309,19 +311,20 @@ not erase it.
 | It is added back or shown again | Its proof returns. |
 | The text a proof backs up is rewritten | The proof is hidden from the client. Planners see "The text changed" and choose to keep or remove it. |
 | ScoutAI renames a persona | Its proof follows the new name. |
-| ScoutAI changes a persona's age, gender or income | Its proof is removed, since the group may no longer match. |
+| A persona's age, gender, income or description changes | The proof is hidden from the client. Planners see "This persona changed" and choose to keep or remove it. Undoing the change brings it back. |
 | Something new is added | It has no proof until **Find highlights** is run again. |
 
 Planners can reword or remove each proof, and each has its own eye. One more eye, on the "What the
 research says" section, turns off all proof at once.
 
 **Done when:**
-- [ ] On a plan with media habits or competitor spend data, at least one media type has proof that a
+- [x] On a plan with media habits or competitor spend data, at least one media type has proof that a
       planner agrees with.
-- [ ] A person reads every proof made from the datasets in section 9, and none is off topic.
-- [ ] A plan whose research does not back up its points has no proof.
-- [ ] Hidden proof, and any figure only it used, is absent from the share response.
-- [ ] Each change in the table above behaves as described.
+- [ ] A person reads every proof made from the datasets in section 9, and none is off topic. *Read for
+      Resonate, MediaRadar and GWI on 2026-12-16. Statista and Census not yet, and no planner has read them.*
+- [x] A plan whose research does not back up its points has no proof.
+- [x] Hidden proof, and any figure only it used, is absent from the share response.
+- [x] Each change in the table above behaves as described.
 
 ## 7. Data, routes and code
 
@@ -331,13 +334,14 @@ research says" section, turns off all proof at once.
 highlights?: Array<{
   id: string;
   factIds: string[];      // the lead figure first
-  kind: "compare" | "average" | "share" | "number";
-  headline: string;
+  headline: string;       // empty: the partner's sentence is shown
+  compare?: { kind: "index" | "markets" | "shares"; labels: string[] }; // labels in factIds order
   source: "ai" | "person"; // a person's are never replaced
 }>;
 ```
 
-It must be added to `buildResearchDatasetRecord` and `applyDatasetEdit`, or it is lost on the next save.
+The visual is not stored. It is worked out from the figures each time, so a corrected figure is redrawn.
+The field must be in `buildResearchDatasetRecord` and `applyDatasetEdit`, or it is lost on the next save.
 
 ### Stored on the plan, in `partnerEvidence`
 
@@ -350,7 +354,7 @@ proof?: Array<PartnerProof>;
   fact ids, an optional `supports`, and `hidden`. Comparison bars reuse `PartnerChart`.
 - A **proof** holds its id, its target, one sentence, up to two figures, credit, and `hidden`.
 - A **target** is `{ section, item?, text? }`. `section` is the plan's existing section key. `item` is a
-  channel id, `publisherKey(name)`, or a persona's, segment's or market's name. `text` is a short
+  channel id, `publisherKey(name)`, a segment's or market's id, or a persona's name in lower case. `text` is a short
   fingerprint of the written text it backs up, which is how a rewrite is noticed. Takeaways have no id,
   so they are found by that fingerprint.
 
@@ -380,13 +384,14 @@ should add about 20 KB at most.
 | `partnerReinforcement.ts` | `attachPartnerResearch` carries the new fields |
 | `partnerSections.ts` | Adds a key to hide all proof. Existing keys keep working |
 | `partnerSlides.ts`, `markdownExporter.ts` | The new content |
-| `src/assistant/operations.ts` | Persona edits carry or remove proof, and undo brings it back |
+| `src/assistant/profileOps.ts` | A renamed persona keeps its proof, and undo renames it back |
 | `server.ts` | The AI calls and routes |
 | `src/components/` | `HighlightCard`, shared by the library and the plan; `ProofLine`, shared by every place it appears |
 
 ### Timing
 
-The step is its own request, sent once the plan is delivered and saved, like the executive brief. So it
+The step is its own request, sent once the plan is delivered and saved and its segments have arrived (proof
+can back up a segment), like the executive brief. So it
 adds nothing to the generation time limit, works the same in Quick mode, and reads the final text. The
 cost is one more AI call per plan.
 

@@ -771,7 +771,7 @@ export class FirestoreAdapter implements StorageAdapter {
       archived: dataset.archived,
       updatedAt: dataset.updatedAt,
       summaryJson: JSON.stringify(toDatasetSummary(dataset)),
-      bodyJson: JSON.stringify({ files: dataset.files, facts: dataset.facts }),
+      bodyJson: JSON.stringify({ files: dataset.files, facts: dataset.facts, highlights: dataset.highlights }),
     };
   }
 
@@ -787,9 +787,9 @@ export class FirestoreAdapter implements StorageAdapter {
 
   private documentToResearch(doc: FirestoreDocument): ResearchDataset | null {
     const summary = this.parseResearchJson<ResearchDatasetSummary>(doc, "summaryJson");
-    const body = this.parseResearchJson<Pick<ResearchDataset, "files" | "facts">>(doc, "bodyJson");
+    const body = this.parseResearchJson<Pick<ResearchDataset, "files" | "facts" | "highlights">>(doc, "bodyJson");
     if (!summary?.id) return null;
-    return { ...summary, files: body?.files ?? [], facts: body?.facts ?? [] };
+    return { ...summary, files: body?.files ?? [], facts: body?.facts ?? [], ...(body?.highlights ? { highlights: body.highlights } : {}) };
   }
 
   // --- usage log -------------------------------------------------------------

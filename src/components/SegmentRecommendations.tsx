@@ -61,6 +61,8 @@ interface SegmentRecommendationsProps {
   onHoverSegment?: (segment: SegmentRecommendation | null) => void;
   isInactive?: boolean;
   onToggleActive?: (inactive: boolean) => void;
+  /** The partner figure behind a segment, when there is one. */
+  proofFor?: (segment: SegmentRecommendation) => React.ReactNode;
 }
 
 const TOOLTIP_WIDTH_PX = 288;
@@ -239,6 +241,7 @@ export const SegmentRecommendations: React.FC<SegmentRecommendationsProps> = ({
   onHoverSegment,
   isInactive = false,
   onToggleActive,
+  proofFor,
 }) => {
   const [openId, setOpenId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
@@ -283,6 +286,7 @@ export const SegmentRecommendations: React.FC<SegmentRecommendationsProps> = ({
           : 'border-slate-100 bg-white shadow-xs'
       }`}
       id="segment-recommendations"
+      data-plan-section="segments"
     >
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-2 text-slate-700 text-xs font-bold uppercase tracking-wider">
@@ -428,6 +432,9 @@ export const SegmentRecommendations: React.FC<SegmentRecommendationsProps> = ({
           ))}
         </div>
       )}
+
+      {/* The tags are too small to hold it, so each line names its segment. */}
+      {hasSegments && proofFor && <div className="grid gap-2 md:grid-cols-2 empty:hidden">{list.map((segment) => <React.Fragment key={segment.id}>{proofFor(segment)}</React.Fragment>)}</div>}
 
       {!readOnly && isAdding && onAdd && <AddSegmentForm onAdd={onAdd} onClose={() => setIsAdding(false)} />}
 

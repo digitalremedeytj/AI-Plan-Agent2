@@ -84,7 +84,10 @@ window) from a client. GA's `share_view` is skipped for the same views.
 `media_plan_upload` is a media plan approved onto a finished plan (`detail`: the budget approach
 chosen, e.g. `asIs`), and `content_refresh` is a rewrite of the plan's content for its channels.
 `research_upload` is a partner research upload read into fact cards (`detail`: `reread` when stored files
-were read again), and `partner_research` is
+were read again), `research_highlights` is someone asking for an upload's key highlights again (the
+first search is part of the upload), `plan_highlights` is the search for what the research says about, and the proof beside its decisions, for
+a plan (`detail`: `auto` after a new plan or `manual` from the button, `count`: how many were found), and
+`partner_research` is
 partner research added to a finished plan (`count`: the figures used, `detail`: the partners' ids).
 `export` and `slide_generate` carry the format or slide in `detail`. ScoutAI events carry more,
 never the question's text:

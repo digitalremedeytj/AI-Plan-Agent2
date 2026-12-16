@@ -5,6 +5,8 @@
 import { COMPETITIVE_SECTION, DATA_PARTNERS_SECTION } from "./partnerSections";
 import { clientCharts } from "./partnerCharts";
 import { figureUse } from "./citedFigures";
+import { highlightsForShare } from "./planHighlights";
+import { proofForShare } from "./partnerProof";
 import type { PartnerEvidence } from "./partnerData";
 
 const INTERNAL_FIELDS = ["researchSnapshot", "generationAlerts", "generationLog", "auditResult"] as const;
@@ -20,12 +22,14 @@ export function withoutInternalResearch<T extends Record<string, any>>(profile: 
   const evidence = profile.partnerEvidence as PartnerEvidence | undefined;
   if (evidence) {
     const hidden = new Set<string>(Array.isArray(profile.hiddenSections) ? profile.hiddenSections : []);
-    const { competitive, charts: _charts, pinned: _pinned, allocationChanges, ...kept } = evidence;
+    const { competitive, charts: _charts, highlights: _highlights, proof: _proof, pinned: _pinned, allocationChanges, ...kept } = evidence;
     // Who applied a budget move is for the team; the client reads only what moved and why.
     const given: PartnerEvidence = allocationChanges
       ? { ...kept, allocationChanges: allocationChanges.map(({ by: _by, ...change }) => change) }
       : kept;
     const charts = clientCharts(profile);
+    const highlights = highlightsForShare(profile);
+    const proof = proofForShare(profile);
     const use = figureUse(profile);
     const rest: PartnerEvidence = use
       ? { ...given, figures: use.cited.map((c) => c.figure), factCount: use.cited.length, datasets: given.datasets.map((d) => ({ ...d, factCount: use.byDataset[d.id] ?? 0 })) }
@@ -34,12 +38,14 @@ export function withoutInternalResearch<T extends Record<string, any>>(profile: 
       ...(hidden.has(DATA_PARTNERS_SECTION) ? creditsOnly(rest) : rest),
       ...(competitive && !hidden.has(COMPETITIVE_SECTION) ? { competitive } : {}),
       ...(charts.length ? { charts } : {}),
+      ...(highlights.length ? { highlights } : {}),
+      ...(proof.length ? { proof } : {}),
     };
   }
   return next as T;
 }
 
-/** With the panel hidden, charts still credit their partner, which needs only names and logos. */
+/** With the panel hidden, charts and proof still credit their partner, which needs only names and logos. */
 function creditsOnly(evidence: PartnerEvidence): PartnerEvidence {
   return {
     capturedAt: evidence.capturedAt,

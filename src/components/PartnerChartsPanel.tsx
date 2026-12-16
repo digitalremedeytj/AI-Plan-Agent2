@@ -137,7 +137,8 @@ function ChartCard({ chart, provider, controls }: { chart: PartnerChart; provide
   );
 }
 
-function Bars({ chart }: { chart: PartnerChart }) {
+/** A chart's bars alone: also what a comparison highlight shows. */
+export function Bars({ chart }: { chart: PartnerChart }) {
   const { average, bars } = chartGeometry(chart);
   return (
     <div className="flex-1" role="img" aria-label={`${CHART_KIND_LABELS[chart.kind]}: ${chart.points.map((p) => `${p.label} ${p.display}`).join(", ")}`}>

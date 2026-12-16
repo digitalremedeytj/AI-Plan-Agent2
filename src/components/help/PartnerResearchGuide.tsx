@@ -1,10 +1,15 @@
 import React from "react";
+import { MAX_HIGHLIGHTS } from "../../research/partnerHighlights";
 import { AlertTriangle, ArrowDown, ArrowRight, Check, CheckCircle2, Eye, FileUp, ListChecks, Lock, Pin, Share2, Sparkles, Tag, XCircle } from "lucide-react";
 import * as api from "../../api/client";
 import { MAX_PINNED_FIGURES, MAX_RESEARCH_FILES, PARTNER_PROVIDERS, type PartnerProvider, type PartnerProviderId } from "../../research/partnerData";
 import { STALE_AFTER_MONTHS } from "../../research/libraryHealth";
 import { CHART_KIND_LABELS, MAX_CHARTS, type PartnerChart } from "../../research/partnerCharts";
+import type { PartnerHighlight } from "../../research/planHighlights";
+import type { PartnerProof, PlacedProof } from "../../research/partnerProof";
 import { PartnerChartsPanel } from "../PartnerChartsPanel";
+import { PlanHighlights } from "../PlanHighlights";
+import { ProofLine } from "../ProofLine";
 import { PartnerLogo } from "../PartnerLogo";
 import { Example, Question, Steps, Subhead, Tip, Topic, Ui, type HelpTopic } from "./helpParts";
 
@@ -18,10 +23,13 @@ export const PARTNER_RESEARCH_TOPICS: HelpTopic[] = [
   { id: "existing-plan", title: "Add it to a finished plan" },
   { id: "upload", title: "Upload research" },
   { id: "review", title: "Review the figures" },
+  { id: "highlights", title: "See the key highlights" },
   { id: "labels", title: "Label it" },
   { id: "on-the-plan", title: "What you get on the plan" },
+  { id: "findings", title: "What the research says" },
+  { id: "proof", title: "Proof beside a decision" },
   { id: "index", title: "Explain an index" },
-  { id: "client", title: "What clients see" },
+  { id: "client", title: "Share it with a client" },
   { id: "current", title: "Keep it current" },
   { id: "questions", title: "Common questions" },
 ];
@@ -54,6 +62,28 @@ const EXAMPLE_CHARTS: PartnerChart[] = [
   },
 ];
 
+const EXAMPLE_PROOF: PartnerProof = {
+  id: "proof", target: { section: "channels", item: "ctv", label: "CTV / OTT" },
+  sentence: "Competitors in Detroit put more into ad-supported streaming than any other media type.",
+  figures: [{ display: "$2,400,000", statement: "Ad-supported streaming was the largest media type in Detroit, with $2,400,000 of competitor spend.", caption: "Detroit, January to June 2026" }],
+  datasetId: "x", provider: "mediaradar", credit: "MediaRadar", factIds: ["x"], shownIds: ["x"],
+};
+const MOVERS_PROOF: PartnerProof = {
+  ...EXAMPLE_PROOF, id: "movers", sentence: "", provider: "resonate", credit: "Resonate",
+  figures: [{ display: "1.9x average", note: "index 190", statement: "Detroit residents planning to move indexed at 190.", caption: "" }],
+};
+const placed = (proof: PartnerProof): PlacedProof[] => [{ proof, changed: null, place: { key: "channels/ctv", kind: "channel", says: "", target: proof.target } }];
+
+const EXAMPLE_FINDING: PartnerHighlight = {
+  id: "finding", headline: "Detroit residents are far more likely than average to be planning a move",
+  meaning: "Supports reaching people on CTV / OTT before they choose a provider for a new home.",
+  supports: { section: "channels", item: "ctv", label: "CTV / OTT" },
+  statement: "Detroit residents planning to move indexed at 190.", caption: "Detroit, 2026",
+  datasetId: "x", provider: "resonate", credit: "Resonate", visual: { kind: "average", index: 190 }, factIds: ["x"], shownIds: ["x"],
+};
+// Just enough of a plan for the finding to have something to support.
+const EXAMPLE_PLAN = { channelStrategy: { mediaPlan: { channels: [{ channelId: "ctv", channelName: "CTV / OTT", allocationPercent: 35 }] } } };
+
 export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void }) {
   // The logos an admin has uploaded; the names stand in until they load.
   const [providers, setProviders] = React.useState<PartnerProvider[]>(PARTNER_PROVIDERS);
@@ -62,7 +92,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
 
   return (
     <>
-      <Topic id="overview" title="Back a plan with research the client can trust" intro="Partner research puts real figures from GWI, Resonate, MediaRadar, Statista and the Census into your plan, with the partner's name beside each one. A person approves every figure before a plan can use it.">
+      <Topic id="overview" title="Back a plan with research the client can trust" intro="Partner research puts real figures from GWI, Resonate, MediaRadar, Statista and the Census into your plan, with the partner's name beside each one. They show the client why the plan makes the choices it does. A person approves every figure before a plan can use it.">
         <ol className="grid gap-2 sm:grid-cols-5">
           {FLOW.map((step, i) => (
             <li key={step.title} className="relative">
@@ -95,7 +125,8 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
             </Stage>
             <Arrow />
             <Stage label="In the plan">
-              <p className="text-xs text-slate-700">“Detroit residents are <b>1.9x as likely</b> as average to be planning a move, according to <b>Resonate</b>.”</p>
+              <p className="mb-2 text-xs text-slate-700">Recommendation: reach people before they move.</p>
+              <ProofLine proofs={placed(MOVERS_PROOF)} isShareView />
             </Stage>
           </div>
         </Example>
@@ -121,7 +152,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <p>Enter the advertiser and check the <Ui>Vertical</Ui>. It is filled in for you, and it helps find research that fits.</p>
           <p>Tick the research you want. Approved research made for this advertiser is already ticked.</p>
           <p>Open <Ui>Preview figures</Ui> to see which figures are expected to be used. Pin any the plan should include.</p>
-          <p>Generate the plan as usual.</p>
+          <p>Generate the plan as usual. The findings and the proof beside each decision arrive a few minutes after the plan opens, once its audience segments are in.</p>
         </Steps>
         <Example caption="Suggestions are never ticked for you, because the research was made for someone else.">
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
@@ -145,20 +176,23 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
       <Topic id="existing-plan" title="Add it to a finished plan" intro="No need to start again. You choose each change before anything is saved.">
         <Steps>
           <p>Open the plan, scroll to the end and click <Ui>Add Partner Research</Ui>. If the plan already has some, click <Ui>Update research</Ui> in its Data Partners section.</p>
-          <p>Tick the research and click <Ui>Prepare changes</Ui>. This takes a minute or two.</p>
+          <p>Tick the research and click <Ui>Prepare changes</Ui>. This takes two or three minutes.</p>
           <p>Go through what is offered, then click <Ui>Add to plan</Ui>.</p>
         </Steps>
         <div className="overflow-x-auto rounded-2xl border border-slate-200">
           <table className="w-full min-w-[30rem] text-left text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500"><tr><th className="px-4 py-2 font-semibold">What is offered</th><th className="px-4 py-2 font-semibold">To start with</th><th className="px-4 py-2 font-semibold">What to do</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
-              <OfferRow name="Rewritten text" ticked action={<>Open <Ui>Compare</Ui> and untick any you don't want</>} />
-              <OfferRow name="Competitor spend panel" ticked action="Untick it if it doesn't help the pitch" />
-              <OfferRow name="Charts" action="Tick the ones worth showing" />
-              <OfferRow name="Budget moves" action="Tick only if you agree. It changes the media mix" />
+              <OfferRow name="What the research says" ticked action="Untick any finding you don't want" />
+              <OfferRow name="Proof beside the plan's decisions" ticked action="Untick any figure that doesn't back up its point" />
+              <OfferRow name="Rewritten to cite the partners" ticked action={<>Open <Ui>Compare</Ui> and untick any text you don't want</>} />
+              <OfferRow name="Competitive landscape" ticked action="Untick it if competitor spend doesn't help the pitch" />
+              <OfferRow name="Charts for the client" action="Tick the ones worth showing" />
+              <OfferRow name="Budget moves the data argues for" action="Tick only if you agree. It changes the media mix" />
             </tbody>
           </table>
         </div>
+        <p><b>If the plan already has findings or proof,</b> the new ones start unticked so yours are not replaced by accident. Any you tick replace the old ones, except those you reworded, kept or hid.</p>
         <p>A version is saved first, so you can go back from <Ui>History</Ui>.</p>
       </Topic>
 
@@ -212,6 +246,16 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <p>If you think a figure was missed, click <Ui>Read again</Ui>. New figures are added for review, and nothing you already decided changes.</p>
       </Topic>
 
+      <Topic id="highlights" title="See the key highlights" intro="Open any research in the library and Key highlights is at the top: the few findings most worth knowing. Start here to see what the data says.">
+        <Steps>
+          <p>Click <Ui>See it in the file</Ui> to open a highlight's figure beside the partner's original.</p>
+          <p>Reword, reorder or remove highlights with the buttons on each one. Star any figure in the list to add it. Research can have {MAX_HIGHLIGHTS}.</p>
+          <p>Click <Ui>Save review</Ui> to keep your changes.</p>
+        </Steps>
+        <p>Click <Ui>Find highlights</Ui> for research that has none yet, or to look again. Ones you starred or reworded stay.</p>
+        <Tip><b>“Not reviewed yet” means a figure behind it still needs approval.</b> These highlights are for your team only. Each plan gets its own findings, chosen to fit that plan, so changing one here doesn't change a plan.</Tip>
+      </Topic>
+
       <Topic id="labels" title="Label it" intro="Labels decide which briefs research is suggested for. Until someone confirms them, it is never suggested for another advertiser.">
         <div>
           <Subhead>Who it's for</Subhead>
@@ -233,17 +277,76 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <Tip>Many to label? Click <Ui>Suggest labels</Ui> in the library. The AI drafts them, you check each one and click <Ui>Confirm labels</Ui>.</Tip>
       </Topic>
 
-      <Topic id="on-the-plan" title="What you get on the plan" intro="Partner research can show up in four places.">
+      <Topic id="on-the-plan" title="What you get on the plan" intro="Partner research can show up in five places. Each appears only when the research has something to say, so many plans won't have all five.">
         <dl className="space-y-3">
           <Place name="In the text">Partner figures are written into the plan, with the partner named.</Place>
-          <Place name="Data Partners">Logos, what each partner measured, and the list of figures in the plan. Click a place name under a figure to jump to where it is used.</Place>
+          <Place name="What the research says">The few findings that matter most, each with what it means for the plan. <More to="findings" goTo={goTo} /></Place>
+          <Place name="Beside a decision">“Supported by” and a figure, right next to the point it backs up. <More to="proof" goTo={goTo} /></Place>
           <Place name="What the data shows">Up to {MAX_CHARTS} charts: {Object.values(CHART_KIND_LABELS).map((l) => l.toLowerCase()).join(", ")}. You can retitle, move, hide or remove a chart, but not change its numbers.</Place>
           <Place name="Where competitors are spending">Spend by competitor and media type. It needs competitor spend figures, usually from MediaRadar.</Place>
         </dl>
-        <Example caption="Hover over a bar, or use Show figures, to read the partner's figure in full.">
+        <Example caption="Two charts from “What the data shows”. Hover over a bar, or use Show figures, to read the partner's figure in full.">
           <PartnerChartsPanel charts={EXAMPLE_CHARTS} providers={providers} isShareView isHidden={false} onToggleHidden={() => {}} />
         </Example>
-        <p><b>For a deck,</b> use the download button on the Data Partners, charts or competitor section. Each becomes a slide you can save as an image or PDF.</p>
+        <p><b>Check which figures were used.</b> Under the findings, open <Ui>Partner figures in this plan</Ui> to see each one and jump to where it is cited. Clients don't see this list.</p>
+        <p><b>For a deck,</b> use the download button on the Data Partners, charts or competitor section. Each becomes a slide you can save as an image or PDF. “Supported by” lines are not on the slides.</p>
+      </Topic>
+
+      <Topic id="findings" title="What the research says" intro="This is in the plan's Data Partners section. It answers the client's question: what did the data find, and why does it matter for my plan?">
+        <Example caption="Try the buttons. Nothing here is saved.">
+          <FindingDemo providers={providers} onGoTo={() => goTo("proof")} />
+        </Example>
+        <dl className="space-y-3">
+          <Place name="The headline">What the research found, in plain words.</Place>
+          <Place name="The figure">The partner's own number. Their sentence is under it. You can't change either one here.</Place>
+          <Place name="What it means for the plan">Why it matters here. The link beside the partner's name jumps to the part of the plan it supports.</Place>
+        </dl>
+        <div>
+          <Subhead>Make the findings yours</Subhead>
+          <p className="mt-1">Use the icons on each finding to reword, move, hide or remove it. If your new wording claims more than the figure shows, you see “Check the wording”. It is a warning only, so fix it before you share.</p>
+        </div>
+        <div>
+          <Subhead>Look again</Subhead>
+          <p className="mt-1">After a big change to the plan, click <Ui>Find highlights</Ui>. It looks for new findings and new proof together, in about a minute. Ones you reworded, kept or hid stay. The rest are replaced.</p>
+        </div>
+        <Tip><b>Hide, don't remove, what you never want back.</b> Find highlights can suggest a removed one again. It remembers the ones you hid.</Tip>
+      </Topic>
+
+      <Topic id="proof" title="Proof beside a decision" intro="When a partner figure backs up a point in the plan, it appears right next to that point, after the words “Supported by”. The client sees the evidence where the decision is.">
+        <Example caption="Click the eye under “What you see” and watch what the client sees. Nothing here is saved.">
+          <ProofDemo />
+        </Example>
+        <div>
+          <Subhead>Where it can appear</Subhead>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {["Introduction", "Audience analysis", "Personas", "Audience segments", "Takeaways", "Recommendations", "Markets", "Media types", "CTV publishers", "Top domains", "Devices", "Demographics", "Timing"].map((t) => <li key={t} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700">{t}</li>)}
+          </ul>
+          <p className="mt-2">Most parts of a plan will have none, and some plans have none at all. A figure is shown only when it clearly backs up the point. Nothing tells the client that one is missing.</p>
+        </div>
+        <div>
+          <Subhead>Read each one before you share</Subhead>
+          <p className="mt-1">AI picks which figure goes where, so a person should check. Ask: would the client read both and say “yes, that supports it”? Here is the test for choosing CTV:</p>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-emerald-800"><CheckCircle2 className="h-4 w-4" aria-hidden /> Keep it</p>
+              <p className="mt-1">“Competitors put more into streaming than any other media type.” It is about the same medium.</p>
+            </div>
+            <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-rose-800"><XCircle className="h-4 w-4" aria-hidden /> Remove it</p>
+              <p className="mt-1">“53% look for cost when choosing a provider.” It is true, but says nothing about why CTV.</p>
+            </div>
+          </div>
+        </div>
+        <p><b>Find them all.</b> In the Data Partners section, under the findings, there is a link to each part of the plan that has proof. <Ui>Hide all proof from clients</Ui> is there too.</p>
+        <div>
+          <Subhead>When the plan changes</Subhead>
+          <dl className="mt-2 space-y-3">
+            <Place name="You change the budget">The proof stays.</Place>
+            <Place name="You edit the text or persona it backs up">Clients stop seeing the proof, and you are asked if it still fits. Click <Ui>Keep</Ui> to show it again, or <Ui>Remove</Ui>.</Place>
+            <Place name="You remove or hide that part">Its proof goes with it, and comes back if you bring the part back.</Place>
+            <Place name="You add something new">It has no proof until you click <Ui>Find highlights</Ui>.</Place>
+          </dl>
+        </div>
       </Topic>
 
       <Topic id="index" title="Explain an index to a client" intro="An index compares a group with the average, which is always 100. It is the number most often misread.">
@@ -260,13 +363,25 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         </div>
       </Topic>
 
-      <Topic id="client" title="What clients see" intro="A share link carries only what the client should see. The rest stays with your team.">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Audience icon={Eye} title="The client sees" tone="text-emerald-700" items={["Partner names and logos", "What was measured, where and when", "The figures the plan uses", "Charts and competitor spend you leave showing"]} />
-          <Audience icon={Lock} title="Only your team sees" tone="text-slate-600" items={["The partner's original files", "Figures the plan didn't use, and your pins", "Who the research was made for", "Labels, out-of-date warnings and reviewer notes"]} />
+      <Topic id="client" title="Share it with a client" intro="Findings and proof are visible to clients unless you hide them, so take a few minutes to check them first.">
+        <Steps>
+          <p>Read each finding in the Data Partners section. Hide any that don't help the pitch.</p>
+          <p>Use the links under the findings to read each “Supported by” line. Fix any marked “(check it)”: clients can't see those until you click <Ui>Keep</Ui>.</p>
+          <p>Open <Ui>Sources</Ui> and read what each partner measured. Clients can open it too. You can edit the wording in the library for future plans. It should never name who the research was made for.</p>
+          <p>Open the share link yourself to see the plan as the client will.</p>
+        </Steps>
+        <div>
+          <Subhead>How to hide something</Subhead>
+          <dl className="mt-2 space-y-3">
+            <Place name="One item">Click the eye on that finding, chart or “Supported by” line.</Place>
+            <Place name="All proof">Click <Ui>Hide all proof from clients</Ui> under the findings.</Place>
+            <Place name="A whole section">Point at the section and click the eye at its top right. Hiding the Data Partners section hides the findings, but not the “Supported by” lines. Hide those separately.</Place>
+          </dl>
         </div>
-        <p>Use <Ui>Hide from share view</Ui> on any section to keep it from the client. To hide one chart, use the eye icon on it.</p>
-        <Tip><b>Check the “What it measures” line before you share.</b> Clients read it, and you can edit it in the library. It should never name who the research was made for.</Tip>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Audience icon={Eye} title="The client sees" tone="text-emerald-700" items={["Partner names and logos", "What was measured, where and when", "The findings and what they mean for the plan", "“Supported by” figures beside the plan's decisions", "Charts and competitor spend you leave showing"]} />
+          <Audience icon={Lock} title="Only your team sees" tone="text-slate-600" items={["Anything you hid", "The partner's original files", "The lists of figures used and not used, and your pins", "Who the research was made for", "Labels, warnings and reviewer notes"]} />
+        </div>
       </Topic>
 
       <Topic id="current" title="Keep it current" intro="Older research can still be used. The badges are there so you can decide, and have an answer if a client asks.">
@@ -286,6 +401,12 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <Question ask="Can I use research made for another client?">Yes, if it fits. That client is never named in your plan. Research marked “This advertiser only” is hidden from the list until you untick <Ui>Hide research made for one advertiser only</Ui>, so think twice before using it.</Question>
           <Question ask="Why can't I tick some research?">None of its figures are approved yet. Click the “to review” link beside it, approve the right ones and save.</Question>
           <Question ask="Why didn't the plan use a figure I approved?">Most likely there wasn't room, or others were closer to the brief. <Ui>Preview figures</Ui> shows which ones will not fit. Pin the one you want, then generate again or use <Ui>Update research</Ui>.</Question>
+          <Question ask="Why are there only one or two findings, or none?">Only figures that say something about this plan are used. If none do, nothing is shown. Add research closer to the brief, or click <Ui>Find highlights</Ui> to look again.</Question>
+          <Question ask="Why does a decision have no “Supported by” line?">No approved figure clearly backs it up, or the text already gives the figure. That is normal. To look again, click <Ui>Find highlights</Ui>. Research about the same medium, market or audience gives the best chance.</Question>
+          <Question ask="Can I write my own finding or proof?">You can reword any that are there, but not add one from scratch. Pin the figure you want in <Ui>Update research</Ui> to make it more likely to be used.</Question>
+          <Question ask="Why can't I see Find highlights on my plan?">The plan has no partner research, or was made before this was added. Use <Ui>Add Partner Research</Ui> at the end of the plan, or <Ui>Update research</Ui> in its Data Partners section.</Question>
+          <Question ask="Why is “What it means for the plan” missing for clients?">The plan has changed since it was written. For example, the media type or persona it supports was removed. Clients still see the finding. Edit the words, or click <Ui>Find highlights</Ui>.</Question>
+          <Question ask="Why does a “Supported by” line say the text changed?">The words it backs up, or the persona, were edited after it was written. Clients don't see it until you click <Ui>Keep</Ui>. If the figure no longer fits, click <Ui>Remove</Ui>.</Question>
           <Question ask="Why are there no charts?">A chart needs at least three figures that compare fairly: same source, same question, same time and same kind of people. When there aren't three, no chart is made. That is normal.</Question>
           <Question ask="Can I correct a number on a chart?">Not on the plan. Correct the figure in the library, save it, then use <Ui>Update research</Ui> on the plan.</Question>
           <Question ask="What happens to old plans if I reject a figure or remove research?">Nothing changes on plans already made. The figure just can't be used in new ones.</Question>
@@ -295,6 +416,45 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
       </Topic>
     </>
   );
+}
+
+/** A finding with the buttons a planner has, kept only while Help is open. */
+function FindingDemo({ providers, onGoTo }: { providers: PartnerProvider[]; onGoTo: () => void }) {
+  const [highlights, setHighlights] = React.useState([EXAMPLE_FINDING]);
+  if (highlights.length === 0) return <PutBack onClick={() => setHighlights([EXAMPLE_FINDING])} />;
+  // Escape while rewording cancels the edit, and would otherwise close Help as well.
+  const keepHelpOpen = (e: React.KeyboardEvent) => { if (e.key === "Escape" && /^(?:INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) e.stopPropagation(); };
+  return (
+    <div onKeyDown={keepHelpOpen}>
+      <PlanHighlights profile={{ ...EXAMPLE_PLAN, partnerEvidence: { highlights } }} isShareView={false} providers={providers} onGoTo={onGoTo} onChange={setHighlights} />
+    </div>
+  );
+}
+
+/** The same proof as a planner and a client see it, so hiding it on one side shows on the other. */
+function ProofDemo() {
+  const [proof, setProof] = React.useState<PartnerProof | null>(EXAMPLE_PROOF);
+  const row = <p className="mb-2 flex justify-between text-sm font-bold text-slate-900"><span>CTV / OTT</span><span className="tabular-nums">35%</span></p>;
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      <Stage label="What you see">
+        {row}
+        {proof ? <ProofLine proofs={placed(proof)} isShareView={false} onChange={(_id, next) => setProof(next && { ...proof, ...next })} /> : <PutBack onClick={() => setProof(EXAMPLE_PROOF)} />}
+      </Stage>
+      <Stage label="What the client sees">
+        {row}
+        {proof && !proof.hidden ? <ProofLine proofs={placed(proof)} isShareView /> : <p className="text-xs text-slate-500">No proof shown</p>}
+      </Stage>
+    </div>
+  );
+}
+
+function PutBack({ onClick }: { onClick: () => void }) {
+  return <p className="text-xs text-slate-500">Removed. <button type="button" onClick={onClick} className="font-semibold text-indigo-700 hover:underline cursor-pointer">Put the example back</button></p>;
+}
+
+function More({ to, goTo }: { to: string; goTo: (topicId: string) => void }) {
+  return <button type="button" onClick={() => goTo(to)} className="font-semibold text-indigo-700 hover:underline cursor-pointer">See an example</button>;
 }
 
 function Stage({ label, children }: { label: string; children: React.ReactNode }) {

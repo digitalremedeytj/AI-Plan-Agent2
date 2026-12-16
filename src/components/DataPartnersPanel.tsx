@@ -1,16 +1,21 @@
 import React from "react";
-import { ArrowRightLeft, ChevronDown, Database, Download, MapPin, Pin, RefreshCw, ShieldCheck } from "lucide-react";
-import { figureCounts, type FigureUse } from "../research/citedFigures";
+import { ArrowRightLeft, ChevronDown, Download, Eye, EyeOff, Lightbulb, Loader2, MapPin, Pin, RefreshCw, ShieldCheck } from "lucide-react";
+import { type FigureUse } from "../research/citedFigures";
 import { clientPeriod, type PartnerEvidence, type PartnerProvider } from "../research/partnerData";
-import { DATA_PARTNERS_SECTION } from "../research/partnerSections";
+import { clientHighlights, sourceLines, type PartnerHighlight } from "../research/planHighlights";
+import { DATA_PARTNERS_SECTION, PARTNER_PROOF_SECTION } from "../research/partnerSections";
+import { placeProof, type PlacedProof } from "../research/partnerProof";
 import { PartnerLogo } from "./PartnerLogo";
+import { PlanHighlights } from "./PlanHighlights";
 import { SectionVisibilityButton } from "./SectionVisibilityButton";
 
-// The client-facing proof that the plan rests on named data partners, not on AI alone: their logos,
-// how many checked figures the plan uses, and what each dataset measured. Everything shown comes from
-// the plan's partnerEvidence, which never names the client a dataset was first prepared for.
+// What the partner research says about this plan, who it came from, and any budget it moved. A client
+// is not shown how many figures or datasets there are: that says nothing about their plan. Planners
+// also see which figures the plan cites. Everything comes from the plan's partnerEvidence, which never
+// names the client a dataset was first prepared for.
 
 interface Props {
+  profile: any;
   evidence: PartnerEvidence;
   /** Which figures the plan cites; null on plans that keep no record of them. */
   use: FigureUse | null;
@@ -23,19 +28,24 @@ interface Props {
   onUpdate?: () => void;
   /** Opens the slide export; offered on share links too, like the persona slides. */
   onExport?: () => void;
+  onChangeHighlights?: (highlights: PartnerHighlight[]) => void;
+  /** Looks for highlights. Absent when the plan kept no figures to look through. */
+  onFind?: () => void;
+  finding?: boolean;
+  findError?: string | null;
 }
 
 export { DATA_PARTNERS_SECTION };
 
-export function DataPartnersPanel({ evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport }: Props) {
+export function DataPartnersPanel({ profile, evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport, onChangeHighlights, onFind, finding = false, findError }: Props) {
   const providers = evidence.providers.map((p) => {
     const live = liveProviders?.find((l) => l.id === p.id);
     return { ...p, logoUrl: live?.logoUrl || p.logoUrl };
   });
-  const providerFor = (id: string) => providers.find((p) => p.id === id) ?? providers[0];
-  const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
+  const visible = isShareView ? clientHighlights(profile) : evidence.highlights ?? [];
 
-  const counts = figureCounts(evidence, use);
+  const placed = isShareView ? [] : [...placeProof(profile, "team")];
+  const proofOff = (profile?.hiddenSections ?? []).includes(PARTNER_PROOF_SECTION);
 
   return (
     <div
@@ -58,8 +68,9 @@ export function DataPartnersPanel({ evidence, use, liveProviders, isShareView, i
             )}
           {!isShareView && (
             <div className="flex items-center gap-1">
+              {/* Highlights that arrive while changes are being prepared would make saving them a conflict. */}
               {onUpdate && (
-                <button type="button" onClick={onUpdate} className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded-lg cursor-pointer">
+                <button type="button" onClick={onUpdate} disabled={finding} title={finding ? "Available once the search for highlights is done" : undefined} className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 px-2 py-1 rounded-lg cursor-pointer disabled:cursor-default disabled:opacity-50">
                   <RefreshCw className="w-3 h-3" /> Update research
                 </button>
               )}
@@ -68,47 +79,46 @@ export function DataPartnersPanel({ evidence, use, liveProviders, isShareView, i
           )}
           </div>
         </div>
-        <h3 className="text-lg font-display font-bold text-slate-900 leading-snug">Built on licensed research from our data partners</h3>
-        <p className="mt-1 text-sm text-slate-600 leading-relaxed">
-          The audience, market and competitive figures in this plan are taken from {credits.length === 1 ? credits[0] : `${credits.slice(0, -1).join(", ")} and ${credits[credits.length - 1]}`}.
-          Each was checked against the partner's data by our team before it was used.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {providers.map((p) => <PartnerLogo key={p.id} provider={p} size="lg" framed />)}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-lg font-display font-bold text-slate-900 leading-snug">{visible.length > 0 ? "What the research says" : "Backed by licensed research"}</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            {providers.map((p) => <PartnerLogo key={p.id} provider={p} size="md" framed />)}
+          </div>
         </div>
       </div>
 
-      <div className={`grid ${counts.total || !isShareView ? "grid-cols-3" : "grid-cols-2"} divide-x divide-slate-100 border-b border-slate-100 text-center`}>
-        {/* A client is not shown "0 cited"; a planner needs to know. */}
-        {(counts.total > 0 || !isShareView) && <Stat value={counts.total} label={counts.label} />}
-        <Stat value={evidence.datasets.length} label={`partner dataset${evidence.datasets.length === 1 ? "" : "s"}`} />
-        <Stat value={providers.length} label={`data partner${providers.length === 1 ? "" : "s"}`} />
+      <div className="px-5 md:px-6 py-4 space-y-3">
+        <PlanHighlights profile={profile} isShareView={isShareView} providers={providers} onGoTo={(section) => goTo(section)} onChange={onChangeHighlights} />
+        {!isShareView && (finding || findError || onFind) && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            {onFind && (
+              <button type="button" onClick={onFind} disabled={finding} title="Ones you reworded or hid stay" className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 cursor-pointer disabled:cursor-default disabled:opacity-60">
+                {finding ? <Loader2 className="h-3 w-3 animate-spin" /> : <Lightbulb className="h-3 w-3" />} {finding ? "Finding…" : "Find highlights"}
+              </button>
+            )}
+            {finding ? <span>Looking for what the research says about this plan. This takes about a minute.</span>
+              : findError ? <span className="text-rose-700">{findError}</span>
+              : evidence.highlights === undefined ? <span>Nobody has looked for highlights on this plan yet.</span>
+              : evidence.highlights.length === 0 ? <span>No figure stood out for this plan.</span> : null}
+          </div>
+        )}
+        {!isShareView && (evidence.proof?.length ?? 0) > 0 && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs text-slate-600">
+            <span>{proofText(placed)}</span>
+            <button type="button" onClick={() => onToggleHidden(PARTNER_PROOF_SECTION, !proofOff)} aria-pressed={proofOff} className={`inline-flex items-center gap-1 font-semibold cursor-pointer hover:underline ${proofOff ? "text-amber-800" : "text-slate-600"}`}>
+              {proofOff ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />} {proofOff ? "All proof is hidden from clients. Show it" : "Hide all proof from clients"}
+            </button>
+            {placed.length > 0 && (
+              <span className="flex basis-full flex-wrap gap-x-3 gap-y-0.5">
+                {placed.map(([key, [p]]) => <button key={key} type="button" onClick={() => goToProof(key, p.place.target.section)} className={`text-[11px] font-semibold hover:underline cursor-pointer ${p.changed ? "text-amber-800" : "text-indigo-700"}`}>{p.place.target.label}{p.changed ? " (check it)" : ""}</button>)}
+              </span>
+            )}
+          </div>
+        )}
+        <Sources evidence={evidence} providers={providers} />
       </div>
 
-      <ul className="px-5 md:px-6 py-4 space-y-3">
-        {evidence.datasets.map((d) => {
-          const provider = providerFor(d.provider);
-          return (
-            <li key={d.id} className="flex items-center gap-4">
-              {/* A fixed tile, so every description starts at the same point whatever the logo's shape. */}
-              {provider && <PartnerLogo provider={provider} size="sm" label={d.providerLabel} framed />}
-              <div className="min-w-0">
-                <p className="text-xs text-slate-700 leading-snug">{d.description}</p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
-                  <span className="font-semibold text-slate-600">{d.providerLabel}</span>
-                  {clientPeriod(d.period) && <span>· {clientPeriod(d.period)}</span>}
-                  {d.markets.length > 0 && (
-                    <span className="inline-flex items-center gap-0.5"><MapPin className="w-2.5 h-2.5" />{d.markets.slice(0, 5).join(", ")}{d.markets.length > 5 ? ` +${d.markets.length - 5} more` : ""}</span>
-                  )}
-                  {counts.forDataset(d) && <span className="inline-flex items-center gap-0.5"><Database className="w-2.5 h-2.5" />{counts.forDataset(d)}</span>}
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-
-      {use && <PlanFigures use={use} isShareView={isShareView} pinned={evidence.pinned ?? []} />}
+      {use && !isShareView && <PlanFigures use={use} pinned={evidence.pinned ?? []} />}
 
       {/* A budget move the data made is the one place partner data changed the plan, not just
           supported it, so the client sees what moved and the figure that moved it. */}
@@ -131,9 +141,19 @@ export function DataPartnersPanel({ evidence, use, liveProviders, isShareView, i
   );
 }
 
+function proofText(placed: Array<[string, PlacedProof[]]>): string {
+  const parts = placed.length;
+  return parts === 0 ? "The parts of the plan this proof was written for are gone." : `Proof is shown beside ${parts} part${parts === 1 ? "" : "s"} of this plan.`;
+}
+
+/** To the proof itself, or to its section when that is folded. */
+function goToProof(key: string, section: string) {
+  goTo(section, document.querySelector<HTMLElement>(`[data-proof="${CSS.escape(key)}"]`));
+}
+
 /** Scrolls to where a figure is cited. The section may be folded, so it is outlined for a moment. */
-function goTo(section: string) {
-  const el = document.querySelector<HTMLElement>(`[data-plan-section="${section}"]`);
+function goTo(section: string, at?: HTMLElement | null) {
+  const el = at ?? document.querySelector<HTMLElement>(`[data-plan-section="${section}"]`);
   if (!el) return;
   el.style.scrollMarginTop = "96px"; // clear of the page's fixed header
   el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -141,18 +161,18 @@ function goTo(section: string) {
 }
 
 /**
- * The figures themselves. Clients see only those the plan cites; planners also see what it was given
- * and did not use, so they can add one or pin it.
+ * The figures themselves, for planners: those the plan cites and where, and what it was given and did
+ * not use, so they can add one or pin it.
  */
-function PlanFigures({ use, isShareView, pinned }: { use: FigureUse; isShareView: boolean; pinned: string[] }) {
+function PlanFigures({ use, pinned }: { use: FigureUse; pinned: string[] }) {
   const [open, setOpen] = React.useState(false);
   const [showUnused, setShowUnused] = React.useState(false);
-  if (use.cited.length === 0 && (isShareView || use.uncited.length === 0)) return null;
+  if (use.cited.length === 0 && use.uncited.length === 0) return null;
   const source = (f: FigureUse["uncited"][number]) => [f.credit, f.period].filter(Boolean).join(", ");
   const toggle = "flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer";
   return (
     <div className="px-5 md:px-6 pb-4 space-y-2">
-      {!isShareView && use.missedPins.length > 0 && (
+      {use.missedPins.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <div className="flex items-center gap-1 font-semibold"><Pin className="w-3 h-3" /> Pinned but not used</div>
           <ul className="mt-1 space-y-0.5">{use.missedPins.map((f) => <li key={f.id}>{f.statement} <span className="text-amber-700">{f.credit}</span></li>)}</ul>
@@ -167,7 +187,7 @@ function PlanFigures({ use, isShareView, pinned }: { use: FigureUse; isShareView
         <ul className="max-h-80 overflow-y-auto divide-y divide-slate-100 border-y border-slate-100">
           {use.cited.map(({ figure: f, places }) => (
             <li key={f.id} className="py-1.5 text-xs leading-snug text-slate-700">
-              {!isShareView && pinned.includes(f.id) && <Pin className="inline w-3 h-3 mr-1 text-indigo-600" aria-label="Pinned" />}
+              {pinned.includes(f.id) && <Pin className="inline w-3 h-3 mr-1 text-indigo-600" aria-label="Pinned" />}
               {f.statement}
               <span className="block text-[10px] text-slate-500">
                 <span className="font-semibold">{source(f)}</span>
@@ -179,7 +199,7 @@ function PlanFigures({ use, isShareView, pinned }: { use: FigureUse; isShareView
           ))}
         </ul>
       )}
-      {!isShareView && use.uncited.length > 0 && (
+      {use.uncited.length > 0 && (
         <>
           <button type="button" onClick={() => setShowUnused((v) => !v)} aria-expanded={showUnused} className={`${toggle} text-slate-500 hover:text-slate-800`}>
             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showUnused ? "rotate-180" : ""}`} /> Given to the plan but not cited ({use.uncited.length})
@@ -198,11 +218,38 @@ function PlanFigures({ use, isShareView, pinned }: { use: FigureUse; isShareView
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+/** Where the findings come from: one line, opened for what each source measured. */
+function Sources({ evidence, providers }: { evidence: PartnerEvidence; providers: Array<PartnerEvidence["providers"][number]> }) {
+  const [open, setOpen] = React.useState(false);
   return (
-    <div className="py-3 px-2">
-      <div className="text-2xl font-display font-extrabold text-indigo-700 leading-none">{value.toLocaleString()}</div>
-      <div className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+    <div className="border-t border-slate-100 pt-3">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex items-start gap-1 text-left text-xs text-slate-600 hover:text-slate-900 cursor-pointer">
+        <ChevronDown className={`mt-0.5 w-3.5 h-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        <span><b className="font-semibold">Sources:</b> {sourceLines(evidence, clientPeriod).join("; ")}. Each figure was checked by our team against the partner's data.</span>
+      </button>
+      {open && (
+        <ul className="mt-3 space-y-3">
+          {evidence.datasets.map((d) => {
+            const provider = providers.find((p) => p.id === d.provider) ?? providers[0];
+            return (
+              <li key={d.id} className="flex items-center gap-4">
+                {/* A fixed tile, so every description starts at the same point whatever the logo's shape. */}
+                {provider && <PartnerLogo provider={provider} size="sm" label={d.providerLabel} framed />}
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-700 leading-snug">{d.description}</p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-slate-500">
+                    <span className="font-semibold text-slate-600">{d.providerLabel}</span>
+                    {clientPeriod(d.period) && <span>· {clientPeriod(d.period)}</span>}
+                    {d.markets.length > 0 && (
+                      <span className="inline-flex items-center gap-0.5"><MapPin className="w-2.5 h-2.5" />{d.markets.slice(0, 5).join(", ")}{d.markets.length > 5 ? ` +${d.markets.length - 5} more` : ""}</span>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

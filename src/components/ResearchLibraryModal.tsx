@@ -1,6 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, CheckCircle2, Database, FileText, Grid3x3, Loader2, Pencil, RefreshCw, Search, Sparkles, Trash2, Upload, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, FileText, Grid3x3, Loader2, Pencil, RefreshCw, Search, Sparkles, Star, Trash2, Upload, X, XCircle } from "lucide-react";
 import * as api from "../api/client";
 import {
   FACT_MEASURES,
@@ -30,10 +30,12 @@ import {
 } from "../research/datasetLabels";
 import { isPeriodEnd, monthLabel, parsePeriodEnd } from "../research/libraryHealth";
 import { approveClear, figureWarnings } from "../research/factReview";
+import { MAX_HIGHLIGHTS, starredHighlight, viewHighlights } from "../research/partnerHighlights";
 import { DatasetLabelFields, LabelSummary } from "./DatasetLabelFields";
 import { CoveragePanel } from "./CoveragePanel";
 import { FreshnessBadge } from "./FreshnessBadge";
 import { FigureSourcePanel } from "./FigureSourcePanel";
+import { KeyHighlights } from "./KeyHighlights";
 import { PartnerLogo } from "./PartnerLogo";
 import { SuggestLabelsPanel } from "./SuggestLabelsPanel";
 
@@ -290,6 +292,7 @@ function UploadCard({ providers, advertiserName, onUploaded }: { providers: Part
     setMessage({ tone: "info", text: "Storing the files…" });
     try {
       const { dataset, duplicates } = await api.uploadResearch(files, { provider, advertiserName: preparedFor.trim() }, (event) => {
+        if (event?.status === "highlights") setMessage({ tone: "info", text: `Read ${event.figures} figures. Finding the highlights…` });
         if (event?.status === "reading") setMessage({ tone: "info", text: `Reading ${event.files} file${event.files === 1 ? "" : "s"}: charts, tables and write-ups. This takes a minute or two…` });
       });
       setFiles([]);
@@ -391,6 +394,7 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
   const [notInSource, setNotInSource] = React.useState<Set<string> | null>(null);
   const [checkProblem, setCheckProblem] = React.useState<string | null>(null);
   const [rereading, setRereading] = React.useState(false);
+  const [finding, setFinding] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -457,6 +461,14 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
     .sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
   const clear = counts.pending - warnings.size;
   const selectedFact = draft.facts.find((f) => f.id === selected);
+  const highlights = viewHighlights(draft);
+  // Only what leads a highlight is starred: a bar in someone else's comparison is not its own.
+  const starred = new Map(highlights.map((h) => [h.lead.id, h.id]));
+  const toggleStar = (fact: ResearchFact) => {
+    const id = starred.get(fact.id);
+    const all = draft.highlights ?? [];
+    set({ highlights: id ? all.filter((h) => h.id !== id) : [...all, starredHighlight(fact, crypto.randomUUID())] });
+  };
 
   const select = (factId: string | null) => {
     // The first one opened goes to the top, where its source has the whole height beside it.
@@ -488,6 +500,22 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
     e.preventDefault();
   };
 
+  const findHighlights = async () => {
+    setFinding(true);
+    setError(null);
+    try {
+      const before = draft;
+      const next = await api.findResearchHighlights(before.id);
+      setSaved(next);
+      // This takes up to a minute, so whatever was changed meanwhile is kept.
+      setDraft((now) => ({ ...next, ...(now ? Object.fromEntries(Object.entries(now).filter(([key, value]) => key !== "highlights" && value !== before[key as keyof ResearchDataset])) : {}) }));
+    } catch (err: any) {
+      setError(err?.message || "The highlights could not be found. Try again in a minute.");
+    } finally {
+      setFinding(false);
+    }
+  };
+
   const reread = async () => {
     setRereading(true);
     setNotice(null);
@@ -506,7 +534,7 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
     }
   };
   const rereadButton = (
-    <button type="button" onClick={reread} disabled={rereading || busy || edited || draft.facts.length >= MAX_FACTS_PER_DATASET} title={edited ? "Save your review first." : draft.facts.length >= MAX_FACTS_PER_DATASET ? `This upload already holds the most figures it can (${MAX_FACTS_PER_DATASET}).` : "Looks for figures the first reading missed. Nothing you reviewed changes."} className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 border border-slate-200 bg-white rounded-md px-2 py-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
+    <button type="button" onClick={reread} disabled={rereading || finding || busy || edited || draft.facts.length >= MAX_FACTS_PER_DATASET} title={edited ? "Save your review first." : draft.facts.length >= MAX_FACTS_PER_DATASET ? `This upload already holds the most figures it can (${MAX_FACTS_PER_DATASET}).` : "Looks for figures the first reading missed. Nothing you reviewed changes."} className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-indigo-700 border border-slate-200 bg-white rounded-md px-2 py-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">
       <RefreshCw className={`w-3 h-3 ${rereading ? "animate-spin" : ""}`} /> {rereading ? "Reading…" : "Read again"}
     </button>
   );
@@ -516,7 +544,7 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
     try {
       const next = await api.updateResearchDataset(draft.id, saved.revision, {
         title: draft.title, provider: draft.provider, providerLabel: draft.providerLabel, advertiserName: draft.advertiserName,
-        category: draft.category, markets: draft.markets, period: draft.period, periodEnd: draft.periodEnd ?? "", description: draft.description, notes: draft.notes, facts: draft.facts,
+        category: draft.category, markets: draft.markets, period: draft.period, periodEnd: draft.periodEnd ?? "", description: draft.description, notes: draft.notes, facts: draft.facts, ...(draft.highlights ? { highlights: draft.highlights } : {}),
         audience: draft.audience, verticals: draft.verticals ?? [], tags: draft.tags ?? [], confirmLabels: !labelIssue,
       });
       setSaved(next);
@@ -559,7 +587,7 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
         <div className="flex items-center gap-2 shrink-0">
           <button type="button" onClick={remove} disabled={busy} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-rose-600 px-2 py-1.5 rounded-lg cursor-pointer"><Trash2 className="w-3.5 h-3.5" /> Remove</button>
           {dirty && <button type="button" onClick={() => setDraft(saved)} disabled={busy} className="text-xs font-semibold text-slate-600 hover:bg-slate-100 px-3 py-1.5 rounded-lg cursor-pointer">Discard</button>}
-          <button type="button" onClick={save} disabled={!dirty || busy} className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 px-3 py-1.5 rounded-lg cursor-pointer disabled:cursor-not-allowed">
+          <button type="button" onClick={save} disabled={!dirty || busy || finding} className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 px-3 py-1.5 rounded-lg cursor-pointer disabled:cursor-not-allowed">
             {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Save review
           </button>
         </div>
@@ -583,6 +611,17 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
           {rereading ? "Reading the files again. This takes a few minutes, and it carries on if you close this." : notice}
         </div>
       )}
+
+      <KeyHighlights
+        key={draft.id}
+        dataset={draft}
+        onChange={(next) => set({ highlights: next })}
+        onOpenFigure={(factId) => { setFilter("all"); select(factId); }}
+        selectedFactId={selected}
+        onFind={findHighlights}
+        finding={finding}
+        findBlocked={edited ? "Save your review first." : rereading || busy ? "Wait for the current step to finish." : undefined}
+      />
 
       <div className={`px-5 py-4 border-b ${needsLabels(saved) ? "bg-amber-50/40 border-amber-100" : "border-slate-100"}`}>
         {needsLabels(saved) && (
@@ -722,6 +761,17 @@ function DatasetReview({ id, providers, verticals, knownTags, onSaved, onRemoved
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {fact.status !== "rejected" && fact.figure && (
+                    <button
+                      type="button"
+                      onClick={() => toggleStar(fact)}
+                      disabled={!starred.has(fact.id) && highlights.length >= MAX_HIGHLIGHTS}
+                      aria-pressed={starred.has(fact.id)}
+                      aria-label={starred.has(fact.id) ? "Remove from key highlights" : "Add to key highlights"}
+                      title={starred.has(fact.id) ? "Remove from key highlights" : highlights.length >= MAX_HIGHLIGHTS ? `There are already ${MAX_HIGHLIGHTS} key highlights. Remove one first.` : "Add to key highlights"}
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${starred.has(fact.id) ? "text-amber-500 hover:bg-amber-50" : "text-slate-400 hover:text-amber-500 hover:bg-amber-50"}`}
+                    ><Star className="w-3.5 h-3.5" fill={starred.has(fact.id) ? "currentColor" : "none"} /></button>
+                  )}
                   <button type="button" onClick={() => setEditing(fact.id)} className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer" aria-label="Edit figure"><Pencil className="w-3.5 h-3.5" /></button>
                   <button type="button" onClick={() => decide(fact, fact.status === "approved" ? "pending" : "approved")} className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${fact.status === "approved" ? STATUS_STYLES.approved : "border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"}`}>
                     <CheckCircle2 className="w-3.5 h-3.5" /> {fact.status === "approved" ? "Approved" : "Approve"}

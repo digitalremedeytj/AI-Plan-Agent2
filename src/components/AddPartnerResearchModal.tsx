@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertTriangle, ArrowRight, BarChart3, ChevronDown, Database, FileText, Loader2, Scale, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, BarChart3, ChevronDown, Database, FileText, Lightbulb, Loader2, Scale, ShieldCheck, X } from "lucide-react";
 import * as api from "../api/client";
 import { formatSpend } from "../research/partnerReinforcement";
 import { describeLeftOut } from "../research/partnerData";
@@ -22,6 +22,10 @@ interface Props {
   currentDatasetIds: string[];
   /** The figures already pinned on the plan. */
   currentPins: string[];
+  /** How many highlights the plan already has. */
+  currentHighlights: number;
+  /** How many of its decisions already have proof beside them. */
+  currentProof: number;
   /** How many charts the plan already has. */
   currentCharts: number;
   /** Saves pending edits, then returns the plan's revision. */
@@ -32,7 +36,7 @@ interface Props {
 
 type Step = { kind: "choose" } | { kind: "preparing" } | { kind: "review"; preview: api.PartnerResearchPreview; datasetIds: string[]; pinned: string[] } | { kind: "saving"; preview: api.PartnerResearchPreview; datasetIds: string[]; pinned: string[] };
 
-export function AddPartnerResearchModal({ planId, advertiserName, brief, currentDatasetIds, currentPins, currentCharts, getRevision, onClose, onApplied }: Props) {
+export function AddPartnerResearchModal({ planId, advertiserName, brief, currentDatasetIds, currentPins, currentCharts, currentHighlights, currentProof, getRevision, onClose, onApplied }: Props) {
   const [selection, setSelection] = React.useState<string[] | null>(currentDatasetIds.length ? currentDatasetIds : null);
   const [pinned, setPinned] = React.useState<string[]>(currentPins);
   const [defaults, setDefaults] = React.useState<string[]>([]);
@@ -43,6 +47,8 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
   const [keptNarrative, setKeptNarrative] = React.useState<Set<string>>(new Set());
   const [keepCompetitive, setKeepCompetitive] = React.useState(true);
   const [keptCharts, setKeptCharts] = React.useState<Set<string>>(new Set());
+  const [keptHighlights, setKeptHighlights] = React.useState<Set<string>>(new Set());
+  const [keptProof, setKeptProof] = React.useState<Set<string>>(new Set());
   const [keptProposals, setKeptProposals] = React.useState<Set<string>>(new Set());
 
   const chosen = selection ?? defaults;
@@ -58,6 +64,9 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
       setKeptProposals(new Set());
       // Charts are offered, not assumed: each one is new content the client will see.
       setKeptCharts(new Set());
+      // A plan with none gets them; ones it has may have been chosen with care, so they are not replaced unasked.
+      setKeptHighlights(new Set(currentHighlights === 0 ? (preview.highlights || []).map((h) => h.id) : []));
+      setKeptProof(new Set(currentProof === 0 ? (preview.proof || []).map((p) => p.id) : []));
       setStep({ kind: "review", preview, datasetIds: chosen, pinned });
     } catch (err: any) {
       setError(err?.message || "The partner research could not be prepared.");
@@ -78,6 +87,8 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
         narrative: preview.narrative.filter((c) => keptNarrative.has(c.path)),
         competitive: keepCompetitive ? preview.competitive : null,
         charts: (preview.charts || []).filter((c) => keptCharts.has(c.id)),
+        highlights: (preview.highlights || []).filter((h) => keptHighlights.has(h.id)),
+        proof: (preview.proof || []).filter((p) => keptProof.has(p.id)),
         proposals: preview.proposals.filter((p) => keptProposals.has(p.id)),
       });
       onApplied(result);
@@ -131,7 +142,7 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
             <div className="py-12 flex flex-col items-center gap-2 text-sm text-slate-600">
               <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
               Rewriting the plan with the partner figures…
-              <span className="text-xs text-slate-400">This takes a minute or two.</span>
+              <span className="text-xs text-slate-400">This takes two or three minutes.</span>
             </div>
           )}
 
@@ -145,6 +156,12 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
               keptCharts={keptCharts}
               currentCharts={currentCharts}
               onToggleChart={(id) => toggle(keptCharts, id, setKeptCharts)}
+              keptHighlights={keptHighlights}
+              currentHighlights={currentHighlights}
+              keptProof={keptProof}
+              currentProof={currentProof}
+              onToggleProof={(id) => toggle(keptProof, id, setKeptProof)}
+              onToggleHighlight={(id) => toggle(keptHighlights, id, setKeptHighlights)}
               keptProposals={keptProposals}
               onToggleProposal={(id) => toggle(keptProposals, id, setKeptProposals)}
             />
@@ -182,7 +199,7 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
   );
 }
 
-function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, onToggleCompetitive, keptCharts, currentCharts, onToggleChart, keptProposals, onToggleProposal }: {
+function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, onToggleCompetitive, keptCharts, currentCharts, onToggleChart, keptHighlights, currentHighlights, onToggleHighlight, keptProof, currentProof, onToggleProof, keptProposals, onToggleProposal }: {
   preview: api.PartnerResearchPreview;
   keptNarrative: Set<string>;
   onToggleNarrative: (path: string) => void;
@@ -191,10 +208,16 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
   keptCharts: Set<string>;
   currentCharts: number;
   onToggleChart: (id: string) => void;
+  keptHighlights: Set<string>;
+  currentHighlights: number;
+  onToggleHighlight: (id: string) => void;
+  keptProof: Set<string>;
+  currentProof: number;
+  onToggleProof: (id: string) => void;
   keptProposals: Set<string>;
   onToggleProposal: (id: string) => void;
 }) {
-  const { evidence, narrative, competitive, proposals, errors, leftOut = [], charts = [] } = preview;
+  const { evidence, narrative, competitive, proposals, errors, leftOut = [], charts = [], highlights = [], proof = [] } = preview;
   const credits = [...new Set(evidence.datasets.map((d) => d.providerLabel))];
   return (
     <>
@@ -219,6 +242,52 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
           ))}
         </details>
       )}
+
+      <Section
+        icon={<Lightbulb className="w-3.5 h-3.5" />}
+        title="What the research says"
+        note={errors.highlights ? `Highlights could not be prepared (${errors.highlights}). You can use Find highlights on the plan afterwards.`
+          : highlights.length === 0 ? `None. No figure stood out for this plan.${currentHighlights ? " The plan keeps the highlights it has." : ""}`
+          : currentHighlights ? "Tick the ones to use. They replace the plan's highlights, except ones you reworded or hid; tick none to keep them all." : "The findings a client reads first. Untick any you don't want."}
+      >
+        <ul className="space-y-1.5">
+          {highlights.map((h) => (
+            <li key={h.id}>
+              <label className={`flex items-start gap-2 cursor-pointer rounded-xl border px-3 py-2.5 ${keptHighlights.has(h.id) ? "border-indigo-200 bg-indigo-50/50" : "border-slate-200"}`}>
+                <input type="checkbox" checked={keptHighlights.has(h.id)} onChange={() => onToggleHighlight(h.id)} className="mt-0.5 h-3.5 w-3.5 accent-indigo-600" />
+                <span className="min-w-0 text-xs text-slate-700">
+                  <span className="font-semibold">{h.headline || h.statement}</span> <span className="text-slate-400">{h.credit}</span>
+                  {h.headline && <span className="block text-[11px] text-slate-500">{h.statement}</span>}
+                  {h.meaning && <span className="block mt-0.5 text-[11px] text-emerald-800">{h.meaning}</span>}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section
+        icon={<ShieldCheck className="w-3.5 h-3.5" />}
+        title="Proof beside the plan's decisions"
+        note={errors.highlights ? "Proof could not be prepared either. Find highlights looks for both."
+          : proof.length === 0 ? `None. No figure directly backs up a point this plan makes.${currentProof ? " The plan keeps the proof it has." : ""}`
+          : currentProof ? "Tick the ones to use. They replace the plan's proof, except any you reworded, kept or hid; tick none to keep it all." : "The figure shown beside each part of the plan it backs up. Untick any that don't fit."}
+      >
+        <ul className="space-y-1.5">
+          {proof.map((p) => (
+            <li key={p.id}>
+              <label className={`flex items-start gap-2 cursor-pointer rounded-xl border px-3 py-2.5 ${keptProof.has(p.id) ? "border-indigo-200 bg-indigo-50/50" : "border-slate-200"}`}>
+                <input type="checkbox" checked={keptProof.has(p.id)} onChange={() => onToggleProof(p.id)} className="mt-0.5 h-3.5 w-3.5 accent-indigo-600" />
+                <span className="min-w-0 text-xs text-slate-700">
+                  <span className="font-semibold">{p.target.label}</span> <span className="text-slate-400">{p.credit}</span>
+                  {p.target.excerpt && <span className="block text-[11px] text-slate-500">{p.target.excerpt.length > 110 ? `${p.target.excerpt.slice(0, 110)}…` : p.target.excerpt}</span>}
+                  <span className="block mt-0.5 text-[11px] text-emerald-800">{p.sentence || p.figures[0].statement} <b>{p.figures[0].display}</b></span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </Section>
 
       <Section icon={<FileText className="w-3.5 h-3.5" />} title="Rewritten to cite the partners" note={errors.narrative ? `The narrative could not be rewritten (${errors.narrative}). The rest can still be added.` : narrative.length === 0 ? "The writer found nothing to change in the text." : undefined}>
         <ul className="space-y-1.5">

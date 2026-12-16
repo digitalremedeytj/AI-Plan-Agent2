@@ -7,7 +7,10 @@ import { effectiveBriefSections } from "../research/executiveBriefSlides";
 import { isPersonaShared } from "../research/personaVisibility";
 import { clientPeriod } from "../research/partnerData";
 import { chartCaption, clientCharts, timesAverage } from "../research/partnerCharts";
-import { figureCounts, figureUse } from "../research/citedFigures";
+import { captionBeside } from "../research/partnerHighlights";
+import { clientHighlights } from "../research/planHighlights";
+import { personaItem, placeProof } from "../research/partnerProof";
+import { publisherKey } from "../qa/publisherSelection";
 import { competitiveHighlights, formatSpend } from "../research/partnerReinforcement";
 
 export function exportProfileToMarkdown(
@@ -28,6 +31,13 @@ export function exportProfileToMarkdown(
 
   const hidden = new Set(profile.hiddenSections || []);
 
+  // The partner figures beside the points they back up, as on screen.
+  const proof = placeProof(profile, "client");
+  const proofAt = (place: string, before = "", after = "\n\n") => (proof.get(place) ?? []).map(({ proof: p }) => {
+    const figures = p.figures.map((f, i) => [i > 0 || !p.sentence ? "" : f.statement, [f.display, f.note].filter(Boolean).join(", "), captionBeside(f.caption, i > 0 ? f.statement : p.sentence || f.statement)].filter(Boolean).join(" · ") + (i > 0 ? ` (${f.statement})` : ""));
+    return `${before}**Supported by ${p.credit}**: ${(p.sentence || p.figures[0].statement).replace(/[^.!?]$/, "$&.")} *${figures.join("; ")}*${after}`;
+  }).join("");
+
   // What failed or was not found travels with the export, the same as on screen.
   if (profile.generationAlerts && profile.generationAlerts.length > 0) {
     markdown += `## Items That Did Not Complete\n\n`;
@@ -43,9 +53,11 @@ export function exportProfileToMarkdown(
     markdown += `## Strategic Introduction\n\n`;
     markdown += `### Audience Overview\n`;
     markdown += `${profile.intro}\n\n`;
+    markdown += proofAt("intro/intro");
     if (profile.audienceAnalysis && profile.audienceAnalysis.trim()) {
       markdown += `### Audience Analysis\n`;
       markdown += `${profile.audienceAnalysis}\n\n`;
+      markdown += proofAt("intro/audienceAnalysis");
     }
   }
 
@@ -53,19 +65,26 @@ export function exportProfileToMarkdown(
   // match DATA_PARTNERS_SECTION and COMPETITIVE_SECTION (kept as strings: this file has no React).
   const partners = profile.partnerEvidence;
   if (partners && partners.datasets.length > 0 && !hidden.has("dataPartners")) {
-    const credits = [...new Set(partners.datasets.map((d) => d.providerLabel))];
-    const use = figureUse(profile);
-    const counts = figureCounts(partners, use);
-    markdown += `## Data Partners\n\n`;
-    markdown += `Built on licensed research from ${credits.join(", ")}: ${counts.total ? `${counts.total} ${counts.label}, from` : "drawn from"} ${partners.datasets.length} partner dataset${partners.datasets.length === 1 ? "" : "s"}.\n\n`;
-    for (const d of partners.datasets) {
-      const meta = [clientPeriod(d.period), d.markets.slice(0, 6).join(", "), counts.forDataset(d)].filter(Boolean).join(" · ");
-      markdown += `- **${d.providerLabel}**: ${d.description} (${meta})\n`;
+    const highlights = clientHighlights(profile);
+    markdown += `## ${highlights.length > 0 ? "What the Research Says" : "Data Partners"}\n\n`;
+    for (const h of highlights) {
+      const v = h.visual;
+      markdown += `### ${h.headline || h.statement}\n\n`;
+      if (v.kind === "compare") {
+        markdown += `| | ${v.chart.kind === "index" ? "Index (average = 100)" : "Value"} |\n| --- | --- |\n`;
+        for (const p of v.chart.points) markdown += `| ${p.label} | ${p.display}${v.chart.kind === "index" ? ` (${timesAverage(p.value)})` : ""} |\n`;
+        markdown += `\n`;
+      } else {
+        markdown += `**${v.kind === "average" ? [v.shareText, timesAverage(v.index)].filter(Boolean).join(", ") : v.display}**\n\n`;
+      }
+      if (h.headline) markdown += `${h.statement}\n\n`;
+      if (h.meaning) markdown += `**What it means for the plan:** ${h.meaning}\n\n`;
+      markdown += `*${[captionBeside(h.caption, h.statement), `Source: ${h.credit}`].filter(Boolean).join(" · ")}*\n\n`;
     }
-    if (use?.cited.length) {
-      markdown += `\n**Partner figures in this plan**\n\n`;
-      for (const { figure } of use.cited) markdown += `- ${figure.statement} (${[figure.credit, figure.period].filter(Boolean).join(", ")})\n`;
-      markdown += `\n`;
+    markdown += `**Sources.** Each figure was checked by our team against the partner's data.\n\n`;
+    for (const d of partners.datasets) {
+      const meta = [clientPeriod(d.period), d.markets.slice(0, 6).join(", ")].filter(Boolean).join(" · ");
+      markdown += `- **${d.providerLabel}**: ${d.description}${meta ? ` (${meta})` : ""}\n`;
     }
     for (const c of partners.allocationChanges || []) markdown += `- **What the partner data changed: ${c.title}**. ${c.reason}\n`;
     markdown += `\n`;
@@ -111,6 +130,7 @@ export function exportProfileToMarkdown(
       markdown += `- **Shopping behaviors (Buy)**: ${persona.buy}\n\n`;
       markdown += `> **Archetype Narrative**:\n`;
       markdown += `> ${persona.narrative}\n\n`;
+      markdown += proofAt(`personas/${personaItem(persona.name)}`);
     });
   }
 
@@ -123,6 +143,8 @@ export function exportProfileToMarkdown(
       markdown += `| ${segment.name} | ${segment.dimension} | ${segment.justification || "Audience alignment"} |\n`;
     });
     markdown += `\n`;
+    const segmentProof = profile.segmentRecommendations.map((s) => proofAt(`segments/${s.id}`, `- **${s.name}**. `, "\n")).join("");
+    if (segmentProof) markdown += `${segmentProof}\n`;
   }
 
   // Key Insights & Recommendations (Core Takeaways + Strategic Recommendations)
@@ -131,6 +153,7 @@ export function exportProfileToMarkdown(
     markdown += `### Core Audience Takeaways\n`;
     profile.takeaways.forEach((takeaway, idx) => {
       markdown += `${idx + 1}. **${takeaway}**\n`;
+      markdown += proofAt(`insights/takeaway/${idx}`, "   - ", "\n");
     });
     markdown += `\n`;
 
@@ -139,6 +162,7 @@ export function exportProfileToMarkdown(
       markdown += `#### Recommendation ${idx + 1}: ${rec.title}\n`;
       markdown += `- **Strategic Action**: ${rec.action}\n`;
       markdown += `- **Planning Justification**: ${rec.why}\n`;
+      markdown += proofAt(`insights/recommendation/${idx}`, "- ", "\n");
       markdown += `- **Primary Activation Channels**: ${rec.channels}\n\n`;
     });
   }
@@ -162,6 +186,7 @@ export function exportProfileToMarkdown(
   if (!hidden.has("domainAffinity")) {
     markdown += `## Domain Affinity Index\n\n`;
     markdown += `${profile.browserAndReach.overview}\n\n`;
+    markdown += proofAt("domainAffinity/overview");
     markdown += `#### Top Domain Affinity Index\n`;
     if (!profile.browserAndReach.chartData || profile.browserAndReach.chartData.length === 0) {
       markdown += `*Not found in research.*\n`;
@@ -179,6 +204,7 @@ export function exportProfileToMarkdown(
   if (!hidden.has("deviceSplit") && !hidden.has("deviceShare")) {
     markdown += `## Device and Platform Split\n\n`;
     markdown += `${profile.deviceTypeIndex.overview}\n\n`;
+    markdown += proofAt("deviceShare/overview");
     markdown += `#### Device Composition Share\n`;
     if (!profile.deviceTypeIndex.chartData || profile.deviceTypeIndex.chartData.length === 0) {
       markdown += `*Not found in research.*\n`;
@@ -196,6 +222,7 @@ export function exportProfileToMarkdown(
   if (!hidden.has("demographics")) {
     markdown += `## Demographics & Geographic Concentration\n\n`;
     markdown += `${profile.demographics.overview}\n\n`;
+    markdown += proofAt("demographics/overview");
     
     markdown += `#### Age Profile Breakdown\n`;
     if (!profile.demographics.ageChartData || profile.demographics.ageChartData.length === 0) {
@@ -223,6 +250,7 @@ export function exportProfileToMarkdown(
 
     markdown += `#### Geographic & Regional Footprint\n`;
     markdown += `${profile.demographics.geographyNotes}\n\n`;
+    if (!hidden.has("geo")) markdown += (profile.geoTargeting?.entries ?? []).map((e) => proofAt(`geo/${e.id}`, `${e.name}. `)).join("");
   }
 
   // Geo targeting footprint. Coverage is stated only where the data supports it: state
@@ -253,6 +281,7 @@ export function exportProfileToMarkdown(
   if (!hidden.has("daypart") && !hidden.has("temporal")) {
     markdown += `## Temporal Activity & Daypart Strategy\n\n`;
     markdown += `${profile.temporalPatterns.overview}\n\n`;
+    markdown += proofAt("temporal/overview");
 
     markdown += `#### Day of Week Activity Indices (100 is Average Baseline)\n`;
     if (!profile.temporalPatterns.dayOfWeekChartData || profile.temporalPatterns.dayOfWeekChartData.length === 0) {
@@ -307,6 +336,8 @@ export function exportProfileToMarkdown(
         const percent = row?.percentOfTotal ?? channel.allocationPercent;
         markdown += `- **${channel.channelName}** — ${percent.toFixed(0)}% ($${channel.allocationDollars.toLocaleString()}); ${displayedStatus}, score ${channel.recommendationScore}/100, ${channel.confidence} confidence${row && rowFacts(row) ? `; ${rowFacts(row)}` : ''}\n`;
 
+        markdown += proofAt(`channels/${channel.channelId}`, "  - ", "\n");
+
         const overrides = channelOverrides?.[channel.channelId];
         const hidden = overrides?.hiddenPanels || [];
         const edits = overrides?.fieldEdits || {};
@@ -352,6 +383,7 @@ export function exportProfileToMarkdown(
 
         if (channel.prerequisites.length > 0) markdown += `  - **Prerequisites**: ${channel.prerequisites.join('; ')}\n`;
       });
+      for (const pub of profile.ctvPublishers ?? []) markdown += proofAt(`domainAffinity/${publisherKey(pub.publisher)}`, `- **${pub.publisher}**. `, "\n");
       markdown += `\n`;
     }
     if (allocationView.rfpNotFunded.length > 0) {
