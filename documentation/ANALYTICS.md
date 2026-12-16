@@ -82,7 +82,8 @@ ago. It cannot tell a planner on a browser they have never signed in on (a phone
 window) from a client. GA's `share_view` is skipped for the same views.
 
 `media_plan_upload` is a media plan approved onto a finished plan (`detail`: the budget approach
-chosen, e.g. `asIs`), and `content_refresh` is a rewrite of the plan's content for its channels.
+chosen, e.g. `asIs`), and `content_refresh` is a rewrite of the plan's content for its channels (`detail` is `personas` when
+only the persona summaries were updated).
 `research_upload` is a partner research upload read into fact cards (`detail`: `reread` when stored files
 were read again), `research_highlights` is someone asking for an upload's key highlights again (the
 first search is part of the upload), `plan_highlights` is the search for what the research says about, and the proof beside its decisions, for

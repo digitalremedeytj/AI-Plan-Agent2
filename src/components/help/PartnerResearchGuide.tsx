@@ -321,7 +321,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {["Introduction", "Audience analysis", "Personas", "Audience segments", "Takeaways", "Recommendations", "Markets", "Media types", "CTV publishers", "Top domains", "Devices", "Demographics", "Timing"].map((t) => <li key={t} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700">{t}</li>)}
           </ul>
-          <p className="mt-2">Most parts of a plan will have none, and some plans have none at all. A figure is shown only when it clearly backs up the point. Nothing tells the client that one is missing.</p>
+          <p className="mt-2">On a persona it is inside the card, under the summary, so open the persona to see it. Most parts of a plan will have none, and some plans have none at all. A figure is shown only when it clearly backs up the point. Nothing tells the client that one is missing.</p>
         </div>
         <div>
           <Subhead>Read each one before you share</Subhead>
@@ -342,7 +342,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <Subhead>When the plan changes</Subhead>
           <dl className="mt-2 space-y-3">
             <Place name="You change the budget">The proof stays.</Place>
-            <Place name="You edit the text or persona it backs up">Clients stop seeing the proof, and you are asked if it still fits. Click <Ui>Keep</Ui> to show it again, or <Ui>Remove</Ui>.</Place>
+            <Place name="You edit the text or persona it backs up">Clients stop seeing the proof, and you are asked if it still fits. Click <Ui>Keep</Ui> to show it again, or <Ui>Remove</Ui>. The same happens on personas with proof when you click <Ui>Update summaries</Ui>.</Place>
             <Place name="You remove or hide that part">Its proof goes with it, and comes back if you bring the part back.</Place>
             <Place name="You add something new">It has no proof until you click <Ui>Find highlights</Ui>.</Place>
           </dl>

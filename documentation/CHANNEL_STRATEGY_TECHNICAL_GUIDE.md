@@ -210,7 +210,8 @@ enabled pool, marked "Part of your media plan.", never dropped to fit the target
 `withUploadedPublishers` in `src/qa/publisherSelection.ts`), then rewrites the narrative with the
 same writer and inputs generation uses, from the plan's saved research. For a plan used as is the
 writer gets `AS_IS_PLAN_NOTE` (`src/research/planNarrative.ts`): back the client's plan, explain
-each channel's role, never invent evidence for a weak fit, never argue for a different plan. It
+each channel's role, never invent evidence for a weak fit, never argue for a different plan. The
+persona summaries are rewritten beside it (`src/research/personaSummary.ts`). It
 saves with a `content_refresh` History checkpoint, then the QA audit opens. The executive brief
 is not rewritten; its own out-of-date badge asks for that, and its snapshot carries any
 outside-catalog lines.

@@ -84,7 +84,7 @@ ${EVIDENCE_RULES}`;
 
 const OWNERSHIP = `Each finding names its 'owner' - who can fix it:
 - "narrative": intro, takeaways, recommendations, section overviews, activation notes, publisherInsights, the publisher insights panel (publisherHighlights headline, pillar titles and details), and a source's supportedClaims (what the citation is said to support).
-- "personas": a persona's watch/browse/buy/narrative/gender text. Not its name, age or income, and never which groups the personas cover.
+- "personas": a persona's watch/browse/buy/gender text, its narrative (what drives them) and its reach (how the plan reaches them; it may name only media types and publishers in the plan). Not its name, age or income, and never which groups the personas cover.
 - "publisherRationale": a CTV publisher's 'why'. Not which publishers are selected.
 - "chart": chart values (code settles these; a finding here is reported to the planner).
 - "channelRationale": a channel's written rationale - its 'why' (gapAddressed), allocationRationale, tradeoffs and the wording of its research evidence lines. Text only; fixed automatically.

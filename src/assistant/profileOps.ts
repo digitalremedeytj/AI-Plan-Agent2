@@ -8,12 +8,14 @@
 import { AUDIENCE_TYPES, FUNNEL_EMPHASES, PRICE_TIERS } from "../research/briefOfRecord";
 import { SEGMENT_TIERS, coerceDimension, segmentKey, MAX_SEGMENT_JUSTIFICATION_LENGTH, MAX_SEGMENT_NAME_LENGTH, MAX_TOTAL_SEGMENTS } from "../research/segmentRecommendations";
 import { renamePersonaInEvidence } from "../research/partnerProof";
+import { MAX_REACH, hasTwoPartSummary } from "../research/personaSummary";
 import { geoSnapshotFromBrief } from "../planning/geoFootprint";
 import type { AssistantOp, ProposalChange, RejectedOp } from "./operations";
 
 export const PERSONA_FIELDS = ["name", "age", "income", "gender", "watch", "browse", "buy", "narrative"] as const;
 export type PersonaField = (typeof PERSONA_FIELDS)[number];
-export type PersonaFields = Partial<Record<PersonaField, string>>;
+/** `reach` is not required of a persona, and one from before it existed is not given it. */
+export type PersonaFields = Partial<Record<PersonaField | "reach", string>>;
 
 const PERSONA_FIELD_LABELS: Record<PersonaField, string> = {
   name: "name", age: "age", income: "income", gender: "gender", watch: "watches", browse: "browses", buy: "buys", narrative: "narrative",
@@ -81,10 +83,17 @@ export function applyAudienceOps(payload: any, ops: AssistantOp[]): OpOutcome {
         before[field] = String(persona[field] ?? "");
         fieldChanges.push({ kind: "persona", label: `${persona.name} – ${PERSONA_FIELD_LABELS[field]}`, before: before[field]!, after: value });
       }
+      if (op.fields.reach !== undefined && hasTwoPartSummary(persona)) {
+        const value = clean(op.fields.reach, MAX_REACH);
+        if (value !== persona.reach.trim()) {
+          before.reach = persona.reach;
+          fieldChanges.push({ kind: "persona", label: `${persona.name} – how this plan reaches them`, before: before.reach || "(empty)", after: value || "(empty)" });
+        }
+      }
       if (fieldChanges.length === 0) { reject(op, "it would not change the persona"); continue; }
       const oldAvatar = { avatarUrl: persona.avatarUrl, avatarHistory: persona.avatarHistory };
       Object.entries(op.fields).forEach(([field, value]) => {
-        if (before[field as PersonaField] !== undefined) persona[field] = clean(value, PERSONA_FIELD_MAX[field as PersonaField]);
+        if (before[field as PersonaField | "reach"] !== undefined) persona[field] = clean(value, field === "reach" ? MAX_REACH : PERSONA_FIELD_MAX[field as PersonaField]);
       });
       // A new name is a different person: the old headshot would picture the wrong one. The old
       // portrait stays in the history, and the browser generates a new one after Apply.
@@ -105,7 +114,8 @@ export function applyAudienceOps(payload: any, ops: AssistantOp[]): OpOutcome {
       if (missing.length) { reject(op, `a new persona needs ${missing.join(", ")}`); continue; }
       if (personas.some((p) => sameName(p?.name, fields.name))) { reject(op, `a persona named "${fields.name}" already exists`); continue; }
       if (personas.length >= MAX_PERSONAS) { reject(op, `a plan holds at most ${MAX_PERSONAS} personas`); continue; }
-      personas.push({ ...fields, sourceType: "ScoutAI" });
+      // Like the personas beside it: both parts on a plan that has them, one paragraph on an older plan.
+      personas.push({ ...fields, ...(personas.some(hasTwoPartSummary) ? { reach: clean(op.fields.reach, MAX_REACH) } : {}), sourceType: "ScoutAI" });
       out.changes.push({ kind: "persona_added", label: `Persona – ${fields.name}`, before: "Not in plan", after: personaSummary(fields) });
       out.revertOps.unshift({ type: "remove_persona", persona: fields.name });
       out.applied.push(op);

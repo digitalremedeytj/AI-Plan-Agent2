@@ -153,3 +153,22 @@ test("persona text goes through update_persona, and restores are refused outside
   assert.equal(parsed.ops.length, 1);
   assert.equal((parsed.ops[0] as any).avatar, undefined);
 });
+
+test("ScoutAI can edit how a plan reaches a persona, and undo puts back an empty one", () => {
+  const before = payload();
+  before.profile.personas.forEach((p: any) => { p.reach = ""; });
+  const name = before.profile.personas[0].name;
+  const { ops } = parseOps([{ type: "update_persona", persona: name, fields: { reach: "CTV introduces the brand in the evening." } }]);
+  const changed = applyOps(before, ops);
+  assert.equal(changed.payload.profile.personas[0].reach, "CTV introduces the brand in the evening.");
+  const undo = parseOps(JSON.parse(JSON.stringify(changed.revertOps)), { allowRestore: true });
+  assert.equal(applyOps(changed.payload, undo.ops).payload.profile.personas[0].reach, "");
+});
+
+test("ScoutAI never turns an older plan's persona into the two-part form", () => {
+  const before = payload();
+  const name = before.profile.personas[0].name;
+  const changed = applyOps(before, [{ type: "update_persona", persona: name, fields: { age: "60-70", reach: "CTV reaches them." } }]);
+  assert.equal(changed.payload.profile.personas[0].age, "60-70");
+  assert.equal("reach" in changed.payload.profile.personas[0], false);
+});

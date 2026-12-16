@@ -16,6 +16,7 @@
 
 import type { AudienceProfile, ChannelPanelOverride } from "../types";
 import { combinedPlan } from "../planning/planChannels";
+import { clientReach } from "./personaSummary";
 import { isPersonaShared } from "./personaVisibility";
 import { catalogRecordName, currentCatalogLabel } from "../planning/knowledge/normalizeWorkbook";
 import { GEOFENCE_CLAIM, NATIONAL_CLAIM, footprintSummary, geoPlanFacts } from "../planning/geoFootprint";
@@ -166,7 +167,8 @@ export interface BriefSnapshot {
   audienceAnalysis: string;
   takeaways: string[];
   recommendations: Array<{ title: string; action: string; channels: string }>;
-  personas: Array<{ name: string; age: string; gender: string; income: string; narrative: string }>;
+  /** `reach` only where the plan has it, so a brief written before it existed is not marked out of date. */
+  personas: Array<{ name: string; age: string; gender: string; income: string; narrative: string; reach?: string }>;
   segments: Array<{ name: string; dimension: string; dataSignal: string; tier: string; source: string; justification: string; personas: string[] }>;
   channels: BriefSnapshotChannel[];
   measurement: BriefSnapshotMeasurement[];
@@ -325,6 +327,7 @@ export function buildBriefSnapshot(profile: AudienceProfile | null | undefined, 
       gender: clip(persona.gender, 40),
       income: clip(persona.income, 60),
       narrative: clip(persona.narrative, 350),
+      ...(clientReach(persona, p) ? { reach: clip(clientReach(persona, p), 350) } : {}),
     }));
   // A persona hidden from the share link is not named as a segment's audience either.
   const personaNames: string[] = (Array.isArray(p.personas) ? p.personas : []).map((persona: any) => isPersonaShared(persona) ? clip(persona?.name, 80) : "");
@@ -571,7 +574,7 @@ export function buildBriefPrompt(snapshot: BriefSnapshot, instructions?: string)
   if (snapshot.personas.length) {
     lines.push("", "PERSONAS");
     for (const persona of snapshot.personas) {
-      lines.push(`- ${persona.name} (${[persona.age, persona.gender, persona.income].filter(Boolean).join(", ")}): ${persona.narrative}`);
+      lines.push(`- ${persona.name} (${[persona.age, persona.gender, persona.income].filter(Boolean).join(", ")}): ${persona.narrative}${persona.reach ? ` How the plan reaches them: ${persona.reach}` : ""}`);
     }
   }
   if (snapshot.segments.length) {
@@ -826,7 +829,7 @@ export function sanitizeBriefSnapshot(body: any): BriefSnapshot {
     audienceAnalysis: clip(s.audienceAnalysis, 900),
     takeaways: clipList(s.takeaways, 6, 300),
     recommendations: list(s.recommendations, 6, (r) => ({ title: clip(r?.title, 120), action: clip(r?.action, 300), channels: clip(r?.channels, 160) })),
-    personas: list(s.personas, 8, (p) => ({ name: clip(p?.name, 80), age: clip(p?.age, 40), gender: clip(p?.gender, 40), income: clip(p?.income, 60), narrative: clip(p?.narrative, 350) })),
+    personas: list(s.personas, 8, (p) => ({ name: clip(p?.name, 80), age: clip(p?.age, 40), gender: clip(p?.gender, 40), income: clip(p?.income, 60), narrative: clip(p?.narrative, 350), ...(p?.reach ? { reach: clip(p.reach, 350) } : {}) })),
     segments: list(s.segments, 24, (g) => ({
       name: clip(g?.name, 80), dimension: clip(g?.dimension, 40), dataSignal: clip(g?.dataSignal, 60), tier: clip(g?.tier, 20),
       source: clip(g?.source, 20), justification: clip(g?.justification, 220), personas: clipList(g?.personas, 8, 80),

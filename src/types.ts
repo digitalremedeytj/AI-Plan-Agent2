@@ -43,7 +43,10 @@ export interface Persona {
   watch: string;
   browse: string;
   buy: string;
+  /** What drives them. A longer paragraph on plans made before `reach` existed. */
   narrative: string;
+  /** How this plan reaches them. Absent on older plans. See src/research/personaSummary.ts. */
+  reach?: string;
   avatarUrl?: string;
   avatarHistory?: PersonaAvatarVersion[];
   sourceType?: 'RFP' | 'ScoutAI' | 'User';

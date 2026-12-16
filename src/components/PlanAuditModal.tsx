@@ -35,7 +35,7 @@ export function describePath(path: string): string {
     personas: "Persona", ctvPublishers: "CTV publisher", demographics: "Demographics", browserAndReach: "Web & domains",
     deviceTypeIndex: "Devices", temporalPatterns: "Timing", sources: "Citation",
   };
-  const fields: Record<string, string> = { overview: "overview", geographyNotes: "geography notes", activationNotes: "activation notes", why: "why", action: "action", title: "title", channels: "channels", narrative: "narrative", watch: "watches", browse: "browses", buy: "buys", gender: "gender", supportedClaims: "what it supports" };
+  const fields: Record<string, string> = { overview: "overview", geographyNotes: "geography notes", activationNotes: "activation notes", why: "why", action: "action", title: "title", channels: "channels", narrative: "what drives them", reach: "how this plan reaches them", watch: "watches", browse: "browses", buy: "buys", gender: "gender", supportedClaims: "what it supports" };
   const match = path.match(/^([A-Za-z]+)(?:\[(\d+)\])?(?:\.([A-Za-z]+))?$/);
   if (!match) return path;
   const [, root, index, field] = match;

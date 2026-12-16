@@ -22,7 +22,7 @@ const ALLOWED_PATHS: Array<[FindingOwner, RegExp]> = [
   ["narrative", /^(demographics\.(overview|geographyNotes)|browserAndReach\.overview|deviceTypeIndex\.overview|temporalPatterns\.(overview|activationNotes))$/],
   // Not name, age or income: those define who the persona is, and changing them changes who
   // the plan targets after the channel plan and publishers were built for them.
-  ["personas", /^personas\[\d+\]\.(watch|browse|buy|narrative|gender)$/],
+  ["personas", /^personas\[\d+\]\.(watch|browse|buy|narrative|reach|gender)$/],
   ["publisherRationale", /^ctvPublishers\[\d+\]\.why$/],
   // A channel's words, never its numbers, tactics, measurement or which channels exist.
   ["channelRationale", /^channelStrategy\.mediaPlan\.channels\[\d+\]\.(gapAddressed|allocationRationale|tradeoffs\[\d+\]|evidence\[\d+\]\.detail)$/],

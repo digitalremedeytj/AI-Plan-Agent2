@@ -32,12 +32,14 @@ interface Props {
   /** Looks for highlights. Absent when the plan kept no figures to look through. */
   onFind?: () => void;
   finding?: boolean;
+  /** Opens whatever is folded around a proof, before the page scrolls to it. */
+  onRevealProof?: (place: string) => void;
   findError?: string | null;
 }
 
 export { DATA_PARTNERS_SECTION };
 
-export function DataPartnersPanel({ profile, evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport, onChangeHighlights, onFind, finding = false, findError }: Props) {
+export function DataPartnersPanel({ profile, evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport, onChangeHighlights, onFind, onRevealProof, finding = false, findError }: Props) {
   const providers = evidence.providers.map((p) => {
     const live = liveProviders?.find((l) => l.id === p.id);
     return { ...p, logoUrl: live?.logoUrl || p.logoUrl };
@@ -110,7 +112,7 @@ export function DataPartnersPanel({ profile, evidence, use, liveProviders, isSha
             </button>
             {placed.length > 0 && (
               <span className="flex basis-full flex-wrap gap-x-3 gap-y-0.5">
-                {placed.map(([key, [p]]) => <button key={key} type="button" onClick={() => goToProof(key, p.place.target.section)} className={`text-[11px] font-semibold hover:underline cursor-pointer ${p.changed ? "text-amber-800" : "text-indigo-700"}`}>{p.place.target.label}{p.changed ? " (check it)" : ""}</button>)}
+                {placed.map(([key, [p]]) => <button key={key} type="button" onClick={() => { onRevealProof?.(key); goToProof(key, p.place.target.section); }} className={`text-[11px] font-semibold hover:underline cursor-pointer ${p.changed ? "text-amber-800" : "text-indigo-700"}`}>{p.place.target.label}{p.changed ? " (check it)" : ""}</button>)}
               </span>
             )}
           </div>

@@ -20,6 +20,7 @@ import { geoPlanFacts, geoSnapshotFromBrief, leadMediaType, rehydrateGeoSnapshot
 import { validatePlanningKnowledgeBase } from "./src/planning/knowledge/normalizeWorkbook";
 import { DEFAULT_PLANNING_SETTINGS, displaySettingsOf, migrateStoredSettings, validatePlanningSettings } from "./src/planning/settings";
 import { checkpointBeforeWrite, recordOriginal } from "./src/storage/planHistory";
+import type { PlanVersionReason } from "./src/storage/types";
 import { IMAGE_URL_PREFIX, MAX_IMAGE_BYTES, createImageStore, decodeImageDataUrl, imageIdFromUrl, imageUrl, isImageId, type ImageStore, type StoredImage } from "./src/storage/imageStore";
 import { resolveProjectId } from "./src/storage/googleAuth";
 import { CampaignNotFoundError, CampaignTooLargeError, ResearchDatasetNotFoundError, ResearchDatasetTooLargeError, createStorage, PlanNotFoundError, RevisionConflictError, SCOUT_LOG_RETENTION_DAYS, SHARE_VIEWER_ACTOR, toAdvertiserKey, type PerformanceCampaign, type StorageAdapter, type UsageEvent, type DashboardLink, type ScoutLog, type StoredPlan } from "./src/storage";
@@ -183,6 +184,7 @@ import { plansByVertical } from "./src/research/libraryHealth";
 import { cachedSourceSheets } from "./src/server/researchSource";
 import { withoutInternalResearch } from "./src/research/partnerShare";
 import { PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightFigures, mergePlanHighlights, normalizePlanHighlights, planHighlightsInput, planHighlightsSchema, rebuildHighlights, withoutHiddenRepeats, withPlanHighlights, type PartnerHighlight } from "./src/research/planHighlights";
+import { DRIVES_DESCRIPTION, PERSONA_SUMMARY_INSTRUCTION, applyPersonaSummaries, personaSummaryInput, personaSummarySchema } from "./src/research/personaSummary";
 import { PROOF_INSTRUCTION, mergeProof, normalizeProof, proofInput, proofSchema, rebuildProof, withoutHiddenProof, type PartnerProof } from "./src/research/partnerProof";
 import { HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightsInput, highlightsSchema, mergeHighlights, normalizeHighlights, viewHighlights } from "./src/research/partnerHighlights";
 import { CHARTS_SYSTEM_INSTRUCTION, chartsInput, chartsSchema, normalizeCharts, refreshCharts, verifyCharts, withChartFigures, type PartnerChart } from "./src/research/partnerCharts";
@@ -1073,7 +1075,7 @@ const audienceProfileSchema = {
           watch: { type: Type.STRING, description: "Specific media/services they watch, e.g., ad-supported CTV, YouTube, live sports" },
           browse: { type: Type.STRING, description: "Specific digital platforms and apps they browse" },
           buy: { type: Type.STRING, description: "How and where they shop the category: what they look for, where they buy (online, in store) and why. A buying habit, not an advertiser program. Name the advertiser's products, offers or retailers only if they are in the brief of record's verified advertiser facts." },
-          narrative: { type: Type.STRING, description: "A highly realistic narrative paragraph describing their motivations, lifestyle, and media activation context." },
+          narrative: { type: Type.STRING, description: DRIVES_DESCRIPTION },
           sourceType: { type: Type.STRING, description: "Must be 'User' if persona was explicitly specified by the user in the brief, 'RFP' if derived from uploaded media plan listed audiences, or 'ScoutAI' if it is an AI recommended / expansion audience by ScoutAI." }
         },
         required: ["name", "gender", "income", "age", "watch", "browse", "buy", "narrative", "sourceType"]
@@ -2970,8 +2972,10 @@ app.put("/api/plans/:id", async (req, res) => {
 
 function auditInputsFromPlan(plan: any): { profile: any; inputs: AuditInputs } {
   const payload = (plan?.payload || {}) as any;
-  const profile = payload.profile;
-  if (!profile || typeof profile !== "object") throw Object.assign(new Error("This plan has no profile to audit."), { status: 422 });
+  if (!payload.profile || typeof payload.profile !== "object") throw Object.assign(new Error("This plan has no profile to audit."), { status: 422 });
+  // A copy: callers rewrite it in place, then checkpoint `plan` for History, which must still hold
+  // what the plan said before.
+  const profile = structuredClone(payload.profile);
   const mediaPlan = profile.channelStrategy?.mediaPlan;
   const dossiers = Array.isArray(profile.researchSnapshot?.dossiers) ? profile.researchSnapshot.dossiers : [];
   const budget = Number(mediaPlan?.workingMediaBudget) || Number(String(payload.budget || "").replace(/[^0-9.]/g, "")) || 0;
@@ -3044,14 +3048,42 @@ app.post("/api/plans/:id/audit", async (req, res) => {
   }
 });
 
+const PERSONA_SUMMARY_ATTEMPTS: Array<{ thinkingLevel: "medium" | "low"; timeoutMs: number }> = [
+  { thinkingLevel: "medium", timeoutMs: 75000 },
+  { thinkingLevel: "low", timeoutMs: 45000 },
+];
+
+/** Writes the two-part summary onto each persona, from the plan as it stands. Returns how many were written. */
+async function writePersonaSummaries(profile: any, inputs: AuditInputs, attempts = PERSONA_SUMMARY_ATTEMPTS): Promise<number> {
+  if (!Array.isArray(profile?.personas) || profile.personas.length === 0) return 0;
+  const startedAt = Date.now();
+  const { data } = await generateStructuredJsonWithFallback(getAiClient(), {
+    systemInstruction: PERSONA_SUMMARY_INSTRUCTION,
+    input: personaSummaryInput(profile, {
+      briefBlock: inputs.briefBlock,
+      campaign: inputs.campaignLine,
+      channelPlan: describeChannelPlan(profile),
+      publishers: publishersLine(profile),
+      research: researchForPrompt(inputs.research),
+    }),
+    schema: personaSummarySchema,
+  }, attempts);
+  const dropped: string[] = [];
+  const written = applyPersonaSummaries(profile, data, (reason) => dropped.push(reason));
+  console.log(`[PERSONA SUMMARIES] ${written} of ${profile.personas.length} written in ${((Date.now() - startedAt) / 1000).toFixed(1)}s${dropped.length ? `, dropped: ${dropped.join("; ")}` : ""}.`);
+  return written;
+}
+
 // Rewrites a saved plan's written content for the channel plan it has now, after a media plan
 // upload or another channel change: the CTV publishers lead with any the uploaded plan names, then
 // the narrative is rewritten by the same writer generation uses, from the saved research. The QA
 // audit is the planner's next step (POST /api/plans/:id/audit), as after any other big change.
+// With only: "personas", just the summary on each persona is written again ("Update summaries").
 app.post("/api/plans/:id/refresh-content", async (req, res) => {
   req.socket.setTimeout(0);
   holdOpenForLongRequest(req, res);
-  logUsageOnFinish(req, res, "content_refresh", { planId: req.params.id });
+  const personasOnly = req.body?.only === "personas";
+  logUsageOnFinish(req, res, "content_refresh", { planId: req.params.id, ...(personasOnly ? { detail: "personas" } : {}) });
   try {
     const expectedRevision = Number(req.body?.expectedRevision);
     if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
@@ -3071,6 +3103,22 @@ app.post("/api/plans/:id/refresh-content", async (req, res) => {
     res.locals.usage = { advertiserName: plan.advertiserName };
     const payload = plan.payload as any;
     const { profile, inputs } = auditInputsFromPlan(plan);
+    const save = async (reason: PlanVersionReason) => {
+      await checkpointBeforeWrite(storage, plan.id, reason, actorName(req), { existing: plan });
+      return storage.updatePlan(plan.id, {
+        title: plan.title,
+        advertiserName: plan.advertiserName,
+        settingsRevision: plan.settingsRevision,
+        payload: { ...payload, profile },
+        actor: actorName(req),
+      }, plan.revision);
+    };
+    if (personasOnly) {
+      const written = await writePersonaSummaries(profile, inputs);
+      if (written === 0) throw new Error("The writer returned no usable summaries.");
+      res.json({ success: true, plan: await save("persona_summaries"), replaced: ["personas"] });
+      return;
+    }
 
     const uploadedPublishers = (Array.isArray(payload.planOptions) ? payload.planOptions : [])
       .filter((option: any) => option?.selected)
@@ -3086,6 +3134,8 @@ app.post("/api/plans/:id/refresh-content", async (req, res) => {
     }
 
     const started = Date.now();
+    const personaSummaries = writePersonaSummaries(profile, inputs)
+      .catch((err: any) => { console.warn(`[PERSONA SUMMARIES] Failed; the plan keeps the ones it has (${err?.message || err}).`); return 0; });
     const { data, thinkingLevel } = await generateStructuredJsonWithFallback(
       getAiClient(),
       {
@@ -3108,18 +3158,11 @@ app.post("/api/plans/:id/refresh-content", async (req, res) => {
     );
     const replaced = applyNarrative(profile, data);
     if (replaced.length === 0) throw new Error("The writer returned no usable narrative.");
+    if (await personaSummaries) replaced.push("personas");
     profile.narrativeChannelKey = narrativeChannelKey(profile);
     console.log(`[REFRESH] Plan ${plan.id}: rewrote ${replaced.length} narrative field(s) at ${thinkingLevel} thinking in ${((Date.now() - started) / 1000).toFixed(1)}s.`);
 
-    await checkpointBeforeWrite(storage, plan.id, "content_refresh", actorName(req), { existing: plan });
-    const updated = await storage.updatePlan(plan.id, {
-      title: plan.title,
-      advertiserName: plan.advertiserName,
-      settingsRevision: plan.settingsRevision,
-      payload: { ...payload, profile },
-      actor: actorName(req),
-    }, plan.revision);
-    res.json({ success: true, plan: updated, replaced });
+    res.json({ success: true, plan: await save("content_refresh"), replaced });
   } catch (err: any) {
     console.error("[REFRESH] Failed:", err);
     respondToStorageError(res, err, "rewrite the plan's content");
@@ -5140,7 +5183,7 @@ function withoutHiddenClientSections<T extends { payload: any }>(plan: T): T {
   const drop = [[RECAP_SECTION, "campaignRecap"], [LEARNINGS_SECTION, "performanceLearnings"]].filter(([section, key]) => hidden.includes(section) && profile?.[key] !== undefined);
   // Detail blocks hidden inside a shown recap go the same way.
   const recap = hasCampaignRecap(profile) && !drop.some(([, key]) => key === "campaignRecap") ? clientRecap(profile.campaignRecap) : null;
-  const personas = Array.isArray(profile?.personas) ? personasForShare(profile.personas) : null;
+  const personas = Array.isArray(profile?.personas) ? personasForShare(profile.personas, profile) : null;
   const executiveBrief = profile?.executiveBrief ? briefForShare(profile.executiveBrief, profile.personas) : null;
   if (!profile || typeof profile !== "object") return plan;
   const nextProfile: Record<string, any> = withoutInternalResearch({ ...profile, ...(recap ? { campaignRecap: recap } : {}), ...(personas ? { personas } : {}), ...(executiveBrief ? { executiveBrief } : {}) });
@@ -5552,6 +5595,8 @@ CORE BRAND DESIGN GUIDE & AESTHETIC SPECIFICATION (MANDATORY FOR ALL LAYOUTS):
         : targetPersona.sourceType === "RFP"
         ? "Core RFP Target Audience"
         : "ScoutAI Reach Expansion Segment";
+      // The plan's own words on how it reaches them. Older plans have none and keep the stock line.
+      const reachLine = targetPersona.reach ? `  • How This Plan Reaches Them: "${targetPersona.reach}" (Lexend Regular in #0c1e24)` : "";
 
       // Check if avatar image is available
       const spotlightAvatar = await loadImageFromUrl(targetPersona.avatarUrl);
@@ -5594,7 +5639,7 @@ MIDDLE SECTION:
 BOTTOM SECTION:
 - Executive Persona Narrative & Strategic Recommendation:
   • Narrative Text: "${targetPersona.narrative}" (Lexend Regular in #0c1e24)
-  • Strategic Activation Recommendation: "Deploy targeted CTV video creative and synchronized cross-device retargeting to engage ${personaName} during high-attention evening and weekend dayparts."`
+${reachLine || `  • Strategic Activation Recommendation: "Deploy targeted CTV video creative and synchronized cross-device retargeting to engage ${personaName} during high-attention evening and weekend dayparts."`}`
         : ratioInfo.type === "square"
         ? `BODY CONTENT & COMPOSITION (Fills the 1:1 square canvas cleanly with balanced spacing):
 The entire image consists purely of the balanced spotlight presentation cards:
@@ -5613,7 +5658,7 @@ RIGHT SECTION:
   • 📺 Watch: ${targetPersona.watch}
   • 🌐 Browse: ${targetPersona.browse}
   • 🛍️ Buy: ${targetPersona.buy}
-- Strategic Activation Recommendation container at the bottom.`
+${reachLine ? `- Container at the bottom:\n${reachLine}` : "- Strategic Activation Recommendation container at the bottom."}`
         : `BODY CONTENT & COMPOSITION (Fills the ${aspectRatio} canvas cleanly with generous whitespace for a premium executive feel):
 The entire image consists purely of the two-column slide body cards:
 
@@ -5629,6 +5674,7 @@ RIGHT COLUMN (~62% of width):
 - Executive Persona Narrative Card:
   • Eyebrow Label: "AUDIENCE ARCHETYPE NARRATIVE" (Lexend SemiBold in uppercase, 0.08em tracking, in teal #0e8f86)
   • Narrative Text: "${targetPersona.narrative}" (Lexend Regular at 1.5 leading in #0c1e24)
+${reachLine}
 - Three Structured Insight Blocks:
   1. 📺 Connected TV & Viewing Patterns:
      • Eyebrow: "CONNECTED TV & STREAMING" in teal #0e8f86 (Lexend SemiBold, 0.08em tracking)
@@ -7663,6 +7709,12 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
     };
     const remainingMs = () => RUN_BUDGET_MS - (Date.now() - runStartedAt);
 
+    // Beside the narrative, which does not read it: both are written from the settled plan.
+    const personaSummaries = remainingMs() > TIMEOUT_AUDIT_MS
+      ? writePersonaSummaries(originalData, auditInputs, quickMode ? PERSONA_SUMMARY_ATTEMPTS.slice(1) : PERSONA_SUMMARY_ATTEMPTS)
+        .catch((err: any) => console.warn(`[PERSONA SUMMARIES] Failed; keeping what synthesis wrote (${err?.message || err}).`))
+      : Promise.resolve();
+
     // Publisher Insights' headline and pillars are written by the narrative pass below, not by
     // synthesis: synthesis is the one stage a run cannot survive losing, so it carries as little
     // as it can. A plan whose narrative pass is skipped shows the publisherInsights paragraph.
@@ -7714,6 +7766,7 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
     } else {
       pushAlert(generationAlerts, { section: "narrative", severity: "flagged", message: "The run was short of time, so the final narrative pass was skipped and the narrative is synthesis's draft. Check it against the charts and channel plan before presenting." });
     }
+    await personaSummaries; // before the audit, so it reads the text that ships
 
     // ---- QA: audit (GPT-6 Sol), targeted fixes (Gemini), verify (GPT-6 Sol). ----
     // The scorer is a different model with a different training cutoff, so it has no idea what

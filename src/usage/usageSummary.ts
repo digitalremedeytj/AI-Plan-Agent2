@@ -59,7 +59,7 @@ export const USAGE_ACTION_LABELS: Record<UsageAction, string> = {
   slide_generate: "Slides generated",
   campaign_recap: "Campaign recaps",
   media_plan_upload: "Media plans uploaded to finished plans",
-  content_refresh: "Plan content rewritten for new channels",
+  content_refresh: "Plan content rewritten for new channels, or persona summaries updated",
   performance_upload: "Performance uploads",
   research_upload: "Partner research uploads",
   research_highlights: "Partner research highlights found again",

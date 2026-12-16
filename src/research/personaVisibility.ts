@@ -2,6 +2,7 @@
 // client sees (the share link, the executive brief, the plan export) reads these switches here.
 
 import type { Persona } from "../types";
+import { clientReach, hasTwoPartSummary } from "./personaSummary";
 
 export function isPersonaShared(persona: Pick<Persona, "hiddenFromShare"> | null | undefined): boolean {
   return Boolean(persona) && !persona!.hiddenFromShare;
@@ -14,9 +15,10 @@ export function isPersonaAvatarShared(persona: Pick<Persona, "hiddenFromShare" |
 /**
  * The personas as the share response carries them. Hiding is otherwise display-only, but a hidden
  * persona or headshot must not be readable from the response either. A hidden persona keeps its
- * slot, emptied, because segments name the personas they serve by position.
+ * slot, emptied, because segments name the personas they serve by position. How the plan reaches a
+ * persona is left out when the plan no longer does it.
  */
-export function personasForShare<T extends Partial<Persona>>(personas: T[] | null | undefined): T[] {
+export function personasForShare<T extends Partial<Persona>>(personas: T[] | null | undefined, profile?: unknown): T[] {
   if (!Array.isArray(personas)) return [];
   return personas.map((persona) => {
     if (!persona || typeof persona !== "object") return persona;
@@ -26,6 +28,7 @@ export function personasForShare<T extends Partial<Persona>>(personas: T[] | nul
     // The casting brief and earlier headshots are never shown on the link.
     const { avatarHistory: _history, portrait: _portrait, ...rest } = persona;
     if (persona.avatarHiddenFromShare) delete (rest as Partial<Persona>).avatarUrl;
+    if (profile && hasTwoPartSummary(persona)) (rest as Partial<Persona>).reach = clientReach(persona, profile);
     return rest as T;
   });
 }

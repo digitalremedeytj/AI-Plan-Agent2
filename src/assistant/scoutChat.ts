@@ -24,6 +24,7 @@ import { buildGeoFootprint, rehydrateGeoSnapshot } from "../planning/geoFootprin
 import { incrementalityView } from "../planning/incrementality";
 import { catalogRecordName } from "../planning/knowledge/normalizeWorkbook";
 import { publisherKey } from "../qa/publisherSelection";
+import { hasTwoPartSummary } from "../research/personaSummary";
 import { publisherRationale } from "../types";
 
 const SEGMENT_SOURCES = { ScoutAI: "picked by ScoutAI", RFP: "from the uploaded media plan", User: "added by a planner" } as const;
@@ -230,7 +231,7 @@ export function buildPlanContext(
         `  watch: ${clip(p.watch, 400)}`,
         `  browse: ${clip(p.browse, 400)}`,
         `  buy: ${clip(p.buy, 400)}`,
-        `  narrative: ${clip(p.narrative)}`,
+        hasTwoPartSummary(p) ? `  narrative (what drives them): ${clip(p.narrative)}\n  reach (how this plan reaches them): ${clip(p.reach) || "(empty)"}` : `  narrative: ${clip(p.narrative)}`,
       ].join("\n"))].join("\n"));
   }
 
@@ -337,7 +338,7 @@ How you edit:
   * remove_ctv_publisher {publisher}
   * edit_ctv_publisher {publisher, why}: the publisher's complete new justification, one sentence (two at most) on why its programming or viewers fit this audience. A publisher the planner added keeps its place in the plan; you are only explaining it.
   * edit_text {path, value}: 'path' is one of the bracketed paths shown in the plan; 'value' is the field's complete new text in the plan's voice. See "Text you write into the plan" below.
-  * update_persona {persona, fields}: 'persona' is the current name; 'fields' holds only what changes, from name, age, income, gender, watch, browse, buy, narrative. Replacing a persona is update_persona with every field, including a new name; the headshot is regenerated automatically.
+  * update_persona {persona, fields}: 'persona' is the current name; 'fields' holds only what changes, from name, age, income, gender, watch, browse, buy, narrative, reach. narrative is one or two sentences on what drives them; reach, on personas that show it, is one or two sentences on how this plan reaches them, naming only media types and publishers in the plan. Both say "they", and neither states a number. Replacing a persona is update_persona with every field, including a new name; the headshot is regenerated automatically.
   * add_persona {fields} with all eight fields / remove_persona {persona}
   * add_segment {name, dimension, justification, tier, personas}: dimension is one of ${SEGMENT_DIMENSIONS.join(", ")}; tier is one of ${SEGMENT_TIERS.join(", ")}; personas lists the persona names it serves.
   * edit_segment {segmentId, and any of name, dimension, justification, tier, personas} / remove_segment {segmentId}
@@ -380,7 +381,7 @@ const opShape = (type: string, required: Record<string, unknown>, optional: Reco
 const PERSONA_KEYS = ["name", "age", "income", "gender", "watch", "browse", "buy", "narrative"];
 const personaFields = (allRequired: boolean) => ({
   type: "object",
-  properties: Object.fromEntries(PERSONA_KEYS.map((f) => [f, S])),
+  properties: Object.fromEntries([...PERSONA_KEYS, "reach"].map((f) => [f, S])),
   ...(allRequired ? { required: PERSONA_KEYS } : {}),
 });
 const channelPanels = oneOf(Object.keys(CHANNEL_PANELS));

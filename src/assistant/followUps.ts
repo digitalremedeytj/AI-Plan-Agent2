@@ -20,7 +20,7 @@ function planText(profile: any): string[] {
     ...(profile?.takeaways || []),
     ...(profile?.recommendations || []).flatMap((r: any) => [r?.title, r?.action, r?.why, r?.channels]),
     ...(profile?.channelStrategy?.mediaPlan?.channels || []).flatMap((c: any) => [c?.gapAddressed, c?.allocationRationale]),
-    ...(profile?.personas || []).map((p: any) => p?.narrative),
+    ...(profile?.personas || []).flatMap((p: any) => [p?.narrative, p?.reach]),
     ...(profile?.segmentRecommendations || []).map((s: any) => s?.justification),
     ...(profile?.ctvPublishers || []).map((p: any) => p?.why),
   ];

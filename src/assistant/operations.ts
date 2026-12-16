@@ -146,9 +146,12 @@ const MAX_OPS = 30;
 
 const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const strList = (value: unknown): string[] | undefined => (Array.isArray(value) ? value.map(str).filter(Boolean) : undefined);
-const personaFields = (value: unknown): PersonaFields => {
+const personaFields = (value: unknown, allowRestore = false): PersonaFields => {
   const out: PersonaFields = {};
   if (value && typeof value === "object") for (const field of PERSONA_FIELDS) { const v = str((value as any)[field]); if (v) out[field] = v; }
+  const reach = (value as any)?.reach;
+  // Undoing an edit can put back an empty one; nothing else may clear it.
+  if (str(reach) || (allowRestore && reach === "")) out.reach = str(reach);
   return out;
 };
 
@@ -216,7 +219,7 @@ export function parseOps(raw: unknown, { allowRestore = false } = {}): { ops: As
       }
       case "update_persona": {
         const persona = str(it.persona);
-        const fields = personaFields(it.fields);
+        const fields = personaFields(it.fields, allowRestore);
         if (!persona || Object.keys(fields).length === 0) { reject("needs a persona name and the fields to change"); break; }
         const avatar = allowRestore && it.avatar && typeof it.avatar === "object"
           ? { avatarUrl: typeof it.avatar.avatarUrl === "string" ? it.avatar.avatarUrl : undefined, avatarHistory: Array.isArray(it.avatar.avatarHistory) ? it.avatar.avatarHistory : undefined }

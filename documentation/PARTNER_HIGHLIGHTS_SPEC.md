@@ -269,7 +269,8 @@ Any part of the plan that makes a point can have proof:
 Left out: sources, campaign recap and performance learnings, which rest on the client's own data, and
 the executive brief, which already cites partner figures.
 
-Media types show their proof on the row itself, without opening the details.
+Media types show their proof on the row itself, without opening the details. A persona shows it inside
+the open card, under the summary: on closed cards, the personas without proof looked unfinished.
 
 - **One per item**, such as one persona or one takeaway, with a second behind "More".
 - **Not where the text already says it.** If a paragraph cites the figure, proof would repeat it.

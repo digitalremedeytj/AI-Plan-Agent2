@@ -10,6 +10,7 @@ import { chartCaption, clientCharts, timesAverage } from "../research/partnerCha
 import { captionBeside } from "../research/partnerHighlights";
 import { clientHighlights } from "../research/planHighlights";
 import { personaItem, placeProof } from "../research/partnerProof";
+import { clientReach, hasTwoPartSummary } from "../research/personaSummary";
 import { publisherKey } from "../qa/publisherSelection";
 import { competitiveHighlights, formatSpend } from "../research/partnerReinforcement";
 
@@ -128,8 +129,14 @@ export function exportProfileToMarkdown(
       markdown += `- **Media consumption (Watch)**: ${persona.watch}\n`;
       markdown += `- **Online activities (Browse)**: ${persona.browse}\n`;
       markdown += `- **Shopping behaviors (Buy)**: ${persona.buy}\n\n`;
-      markdown += `> **Archetype Narrative**:\n`;
-      markdown += `> ${persona.narrative}\n\n`;
+      if (hasTwoPartSummary(persona)) {
+        const reach = clientReach(persona, profile);
+        markdown += `**What drives them**: ${persona.narrative}\n\n`;
+        if (reach) markdown += `**How this plan reaches them**: ${reach}\n\n`;
+      } else {
+        markdown += `> **Archetype Narrative**:\n`;
+        markdown += `> ${persona.narrative}\n\n`;
+      }
       markdown += proofAt(`personas/${personaItem(persona.name)}`);
     });
   }

@@ -73,7 +73,7 @@ export function collectProse(profile: any): ProseField[] {
   add("temporalPatterns.activationNotes", "narrative", profile?.temporalPatterns?.activationNotes);
   // Age and income are the persona's defining brackets, not claims about the research.
   (profile?.personas || []).forEach((p: any, i: number) => {
-    for (const key of ["gender", "watch", "browse", "buy", "narrative"]) add(`personas[${i}].${key}`, "personas", p?.[key]);
+    for (const key of ["gender", "watch", "browse", "buy", "narrative", "reach"]) add(`personas[${i}].${key}`, "personas", p?.[key]);
   });
   (profile?.ctvPublishers || []).forEach((p: any, i: number) => add(`ctvPublishers[${i}].why`, "publisherRationale", p?.why));
   (profile?.channelStrategy?.mediaPlan?.channels || []).forEach((c: any, i: number) => {

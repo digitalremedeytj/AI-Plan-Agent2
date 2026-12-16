@@ -534,7 +534,7 @@ export async function updatePlan(
 export interface PlanVersionSummary {
   id: string;
   planId: string;
-  reason: "original" | "editing" | "scout" | "qa_fixes" | "recap" | "restore" | "media_plan" | "content_refresh" | "regenerate" | "partner_research";
+  reason: "original" | "editing" | "scout" | "qa_fixes" | "recap" | "restore" | "media_plan" | "content_refresh" | "persona_summaries" | "regenerate" | "partner_research";
   createdAt: string;
   createdBy: string;
   planRevision: number;
@@ -601,12 +601,13 @@ export async function auditPlan(id: string): Promise<PlanAuditResponse> {
 
 /**
  * Rewrites the plan's narrative (and leads its CTV publishers with the uploaded plan's) for the
- * channel plan it has now, and saves it. Takes a minute or two.
+ * channel plan it has now, and saves it. Takes a minute or two. With "personas", only the summary
+ * on each persona.
  */
-export async function refreshPlanContent(id: string, expectedRevision: number): Promise<StoredPlan> {
+export async function refreshPlanContent(id: string, expectedRevision: number, only?: "personas"): Promise<StoredPlan> {
   const body = await longRequest<{ plan: StoredPlan }>(`/api/plans/${encodeURIComponent(id)}/refresh-content`, {
     method: "POST",
-    body: JSON.stringify({ expectedRevision }),
+    body: JSON.stringify({ expectedRevision, ...(only ? { only } : {}) }),
   });
   return body.plan;
 }

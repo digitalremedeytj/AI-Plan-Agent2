@@ -22,6 +22,7 @@ const REASON_LABELS: Record<api.PlanVersionSummary["reason"], string> = {
   restore: "Before an earlier version was restored",
   media_plan: "Before a media plan was uploaded",
   content_refresh: "Before the plan's content was rewritten",
+  persona_summaries: "Before the persona summaries were updated",
   partner_research: "Before partner research was added",
   regenerate: "Before the plan was regenerated",
 };

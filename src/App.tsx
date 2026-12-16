@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { flushSync } from "react-dom";
 import * as XLSX from "xlsx";
 import drIconWhite from "./images/dr-icon-white.png";
 import {
@@ -102,6 +103,8 @@ import { PartnerChartsPanel } from "./components/PartnerChartsPanel";
 import { figureUse } from "./research/citedFigures";
 import type { PartnerChart } from "./research/partnerCharts";
 import { clientHighlights, mergePlanHighlights, withPlanHighlights, type PartnerHighlight } from "./research/planHighlights";
+import { clientReach, hasTwoPartSummary, summariesNeedUpdate } from "./research/personaSummary";
+import { PersonaSummary } from "./components/PersonaSummary";
 import { keepProof, mergeProof, personaItem, placeProof, type PartnerProof, type PlacedProof } from "./research/partnerProof";
 import { ProofLine } from "./components/ProofLine";
 import { PARTNER_CHARTS_SECTION, PARTNER_PROOF_SECTION } from "./research/partnerSections";
@@ -1139,6 +1142,7 @@ export default function App() {
   const skipPlacementSyncRef = React.useRef(false);
   const [isPlanUploadOpen, setIsPlanUploadOpen] = useState(false);
   // Rewriting the plan's written content for its current channels (POST /api/plans/:id/refresh-content).
+  const [personaRefresh, setPersonaRefresh] = useState<{ running: boolean; error: string | null }>({ running: false, error: null });
   const [contentRefresh, setContentRefresh] = useState<{ running: boolean; error: string | null }>({ running: false, error: null });
 
   // Sync planOptions & taxonomyMappings whenever extractedPlacements update
@@ -1236,6 +1240,14 @@ export default function App() {
   const [isDemographicsExpanded, setIsDemographicsExpanded] = useState<boolean>(false);
   const [isTemporalExpanded, setIsTemporalExpanded] = useState<boolean>(false);
   const [isDomainAffinityExpanded, setIsDomainAffinityExpanded] = useState<boolean>(false);
+
+  /** Opens the card a persona's proof is in, at once, so the page can scroll to it. */
+  const revealPersonaProof = (place: string) => {
+    const index = (profileDataRef.current?.personas || []).findIndex((p) => `personas/${personaItem(p.name)}` === place);
+    if (index < 0) return;
+    const first = Math.floor(index / 2) * 2;
+    flushSync(() => setExpandedPersonaIndices((prev) => ({ ...prev, [first]: true, [first + 1]: true })));
+  };
 
   const toggleAllPersonasExpanded = () => {
     setArePersonasExpanded((prev) => {
@@ -4532,6 +4544,35 @@ export default function App() {
     }
   };
 
+  const handleUpdatePersonaSummaries = async () => {
+    const planId = activeSavedId;
+    if (!planId || personaRefresh.running) return;
+    setPersonaRefresh({ running: true, error: null });
+    try {
+      await queueAutoSave(planId);
+      const revision = activePlanRevisionRef.current;
+      if (revision === null) throw new Error("Save the plan first.");
+      const updated = await api.refreshPlanContent(planId, revision, "personas");
+      setPersonaRefresh({ running: false, error: null });
+      if (lastPersistedPlanRef.current?.id !== planId) return; // the planner opened another plan meanwhile
+      const profile = updated.payload.profile as AudienceProfile;
+      markPlanPersisted(updated);
+      profileDataRef.current = profile;
+      lastAutoSavedProfileRef.current = profile;
+      setProfileData(profile);
+      setArePersonasExpanded(true);
+      setExpandedPersonaIndices({});
+    } catch (err: any) {
+      console.error("Could not update the persona summaries:", err);
+      setPersonaRefresh({
+        running: false,
+        error: err instanceof ApiError && err.isConflict
+          ? "The plan was edited while the summaries were being written, so nothing was saved. Try again."
+          : err?.message || "The persona summaries could not be updated.",
+      });
+    }
+  };
+
   const handleManualMediaTypeChange = async (channelId: string, action: 'add' | 'remove') => {
     const currentStrategy = profileData?.channelStrategy;
     if (!profileData || !currentStrategy?.mediaPlan) throw new Error("No active media plan is available to update.");
@@ -7748,6 +7789,19 @@ export default function App() {
                               </div>
                             )}
 
+                            {!isShareView && activeSavedId && (personaRefresh.running || summariesNeedUpdate(profileData)) && (
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdatePersonaSummaries()}
+                                disabled={personaRefresh.running}
+                                title="Rewrites the summary on each persona for the plan as it is now. You can go back from History"
+                                className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 hover:underline flex items-center gap-1 cursor-pointer transition-colors disabled:cursor-default disabled:no-underline disabled:opacity-60"
+                              >
+                                {personaRefresh.running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                                <span>{personaRefresh.running ? "Updating summaries…" : "Update summaries"}</span>
+                              </button>
+                            )}
+
                             <button
                               type="button"
                               onClick={toggleAllPersonasExpanded}
@@ -7769,6 +7823,8 @@ export default function App() {
                         )}
                       </div>
                     </div>
+
+                  {!isShareView && personaRefresh.error && <p role="alert" className="text-xs text-rose-700">{personaRefresh.error}</p>}
 
                   {(() => {
                     const personas = profileData.personas || [];
@@ -7955,8 +8011,8 @@ export default function App() {
                                         type="button"
                                         onClick={() => togglePersonaExpanded(slot)}
                                         className="p-1 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-slate-100 transition-colors cursor-pointer shrink-0 ml-1"
-                                        title={isExpanded ? "Collapse habits & narrative" : "View habits & narrative"}
-                                        aria-label={isExpanded ? "Collapse habits & narrative" : "View habits & narrative"}
+                                        title={isExpanded ? "Collapse habits & summary" : "View habits & summary"}
+                                        aria-label={isExpanded ? "Collapse habits & summary" : "View habits & summary"}
                                         aria-expanded={isExpanded}
                                       >
                                         {isExpanded ? (
@@ -7986,8 +8042,6 @@ export default function App() {
                                     </div>
                                   </div>
                                 </div>
-
-                                {proofAt(`personas/${personaItem(persona.name)}`)}
 
                                 {/* Media & Shopping Habits and Narrative (Collapsible) */}
                                 {isExpanded && (
@@ -8038,12 +8092,9 @@ export default function App() {
                                       ) : null}
                                     </div>
 
-                                    {/* Narrative Quote */}
-                                    {persona.narrative && (
-                                      <div className="text-xs text-slate-600 italic bg-slate-50/50 p-3 rounded-xl border border-slate-100/80 leading-relaxed">
-                                        "{persona.narrative}"
-                                      </div>
-                                    )}
+                                    <PersonaSummary persona={persona} profile={profileData} isShareView={isShareView} />
+                                    {/* Inside the open card: beside a closed one, the personas without proof looked unfinished. */}
+                                    {proofAt(`personas/${personaItem(persona.name)}`)}
                                   </div>
                                 )}
                               </div>
@@ -8976,6 +9027,7 @@ export default function App() {
                     onUpdate={activeSavedId ? () => setIsPartnerResearchOpen(true) : undefined}
                     onExport={() => setPartnerExportKind("partners")}
                     onChangeHighlights={isShareView ? undefined : handleChangeHighlights}
+                    onRevealProof={revealPersonaProof}
                     onFind={activeSavedId && partnerEvidence.figures ? () => requestPlanHighlights(activeSavedId, false) : undefined}
                     finding={highlightsFor !== null && highlightsFor === activeSavedId}
                     findError={highlightsError}
@@ -10619,7 +10671,7 @@ export default function App() {
           isOpen={isSlideStudioOpen}
           onClose={() => setIsSlideStudioOpen(false)}
           initialSection={slideStudioSection}
-          personas={profileData.personas || []}
+          personas={(profileData.personas || []).map((p) => (hasTwoPartSummary(p) ? { ...p, reach: clientReach(p, profileData) } : p))}
           segments={profileData.segmentRecommendations || []}
           channelStrategy={profileData.channelStrategy}
           mediaPlan={profileData.channelStrategy?.mediaPlan}
