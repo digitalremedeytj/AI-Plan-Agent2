@@ -15,7 +15,8 @@ import { isPersonaShared } from "./personaVisibility";
 import { partnerForSource, type PartnerEvidence, type PlanFigure } from "./partnerData";
 import { parseFigure } from "./partnerReinforcement";
 import { clientHighlights } from "./planHighlights";
-import { clientProof } from "./partnerProof";
+import { standsAlone, personaItem, placeProof, proofPlaces, type PlacedProof, type ProofPlace } from "./partnerProof";
+import { publisherKey } from "../qa/publisherSelection";
 import { COMPETITIVE_SECTION, DATA_PARTNERS_SECTION, PARTNER_CHARTS_SECTION } from "./partnerSections";
 
 export interface CitedPlace {
@@ -64,6 +65,23 @@ function placeOf(path: string): CitedPlace {
 interface Passage {
   text: string;
   place: CitedPlace;
+  /** The part of the plan it is, as partnerProof's places are keyed, for "Based on". */
+  key?: string;
+}
+
+const OVERVIEWS: Record<string, string> = { ...CHART_SECTIONS, intro: "intro", audienceAnalysis: "intro" };
+
+/** "personas[2].buy" -> "personas/renters". */
+function keyOf(path: string, profile: any): string | undefined {
+  const [, root, index] = path.match(/^(\w+)(?:\[(\d+)\])?/) ?? [];
+  const i = Number(index);
+  if (root === "intro" || root === "audienceAnalysis") return `intro/${root}`;
+  if (root === "takeaways") return `insights/takeaway/${i}`;
+  if (root === "recommendations") return `insights/recommendation/${i}`;
+  if (root === "personas") return `personas/${personaItem(profile.personas[i]?.name)}`;
+  if (root === "ctvPublishers") return `domainAffinity/${publisherKey(profile.ctvPublishers[i]?.publisher ?? "")}`;
+  if (root === "channelStrategy") return `channels/${profile.channelStrategy.mediaPlan.channels[Number(path.match(/channels\[(\d+)\]/)?.[1])]?.channelId}`;
+  return OVERVIEWS[root] ? `${OVERVIEWS[root]}/overview` : undefined;
 }
 
 /** The plan's prose as the client reads it: hand edits applied, hidden parts left out. */
@@ -82,12 +100,12 @@ function clientPassages(profile: any): Passage[] {
       const override = overrides[channels[Number(channel[1])]?.channelId];
       if (panel && (override?.hiddenPanels?.includes(panel) || override?.fieldEdits?.[panel]?.content !== undefined)) continue;
     }
-    out.push({ text: field.text, place: placeOf(field.path) });
+    out.push({ text: field.text, place: placeOf(field.path), key: keyOf(field.path, profile) });
   }
   for (const { channelId } of channels) {
     const override = overrides[channelId];
     for (const [panel, edit] of Object.entries<any>(override?.fieldEdits || {})) {
-      if (typeof edit?.content === "string" && !override.hiddenPanels?.includes(panel)) out.push({ text: edit.content, place: placeOf("channelStrategy") });
+      if (typeof edit?.content === "string" && !override.hiddenPanels?.includes(panel)) out.push({ text: edit.content, place: placeOf("channelStrategy"), key: `channels/${channelId}` });
     }
   }
   if (profile?.executiveBrief?.sections) {
@@ -197,7 +215,7 @@ function candidates(evidence: PartnerEvidence): Candidate[] {
   });
 }
 
-function citedInText(passage: Passage, all: Candidate[], places: string[], found: (c: Candidate) => void) {
+function citedInText(passage: Passage, all: Candidate[], places: string[], found: (c: Candidate, named: boolean, sentence: string) => void) {
   const { text } = passage;
   const spans = sentences(text);
   for (const claim of extractFigures(text)) {
@@ -216,6 +234,7 @@ function citedInText(passage: Passage, all: Candidate[], places: string[], found
 
     let best: Candidate | null = null;
     let bestScore = 0;
+    let bestNamed = false;
     for (const c of all) {
       const sameNumber = c.forms.some((f) => f.unit === q.unit && f.comparison === comparison && Math.abs(f.value - q.value) <= q.tolerance + 1e-9);
       if (!sameNumber) continue;
@@ -228,9 +247,9 @@ function citedInText(passage: Passage, all: Candidate[], places: string[], found
       const needed = named ? NAMED_WORDS : Math.min(UNNAMED_WORDS, Math.max(2, c.words.size));
       if (shared < needed) continue;
       const score = shared + (named ? 1 : 0);
-      if (score > bestScore) { best = c; bestScore = score; }
+      if (score > bestScore) { best = c; bestScore = score; bestNamed = named; }
     }
-    if (best) found(best);
+    if (best) found(best, bestNamed, sentence);
   }
 }
 
@@ -240,8 +259,17 @@ const GENDER_WORDS: Record<string, string> = { female: "women", male: "men", wom
 function citedInCharts(profile: any, evidence: PartnerEvidence, all: Candidate[], found: (c: Candidate, place: CitedPlace) => void) {
   for (const chart of PROFILE_CHARTS) {
     const points = profile?.[chart.section]?.[chart.key];
-    for (const point of Array.isArray(points) ? points : []) {
-      if (point?.isModeled) continue;
+    const list: any[] = Array.isArray(points) ? points : [];
+    // Points written from a partner's figure say which. It counts while they still add up to it, so an
+    // edited chart stops crediting the partner.
+    for (const c of all) {
+      const own = list.filter((p) => p?.partnerFigureId === c.figure.id);
+      if (own.length === 0) continue;
+      const total = own.reduce((sum, p) => sum + Number(p.value), 0);
+      if (c.forms.some((f) => !f.comparison && f.unit !== "multiplier" && Math.abs(f.value - total) <= 0.11)) found(c, { section: CHART_SECTIONS[chart.section], label: `${chart.label} chart` });
+    }
+    for (const point of list) {
+      if (point?.isModeled || point?.partnerFigureId) continue;
       const provider = partnerForSource(point?.source, evidence);
       const value = Number(point?.value ?? point?.index);
       if (!provider || !Number.isFinite(value)) continue;
@@ -274,6 +302,72 @@ function citedInLandscape(evidence: PartnerEvidence, all: Candidate[], found: (c
     if (match) found(match);
   }
 }
+
+// "According to Pew Research", "Nielsen reports": the number beside it has a source already.
+const CREDITS_SOMEONE = /\b(?:[Aa]ccording to|[Pp]er|[Dd]ata from|(?:reported|published|found|measured) by)\s+(?:the\s+)?[A-Z]|\b[A-Z][\w.&/]*(?:\s+[A-Z][\w.&/]*)*(?:'s)?\s+(?:(?:data|research|studies|study|surveys?|analysis|estimates)\s+)?(?:reports?|reported|finds|found|shows?|reveals?|indicates?|estimates?|estimated)\b/;
+
+export interface BasedOn {
+  place: ProofPlace;
+  /** The partner figures that part of the plan states. */
+  figures: PlanFigure[];
+}
+
+/**
+ * The parts of the plan that state a partner's figure, by place. Never stored: it is the credit for a
+ * number on screen, so it follows every edit, and it goes only when the number does.
+ *
+ * Stricter than the count in figureUse. This is printed beside one sentence as its source, so a
+ * sentence that credits someone else is left alone even when a partner has the same number.
+ */
+export function basedOn(profile: any): Map<string, BasedOn> {
+  const out = new Map<string, BasedOn>();
+  const evidence = profile?.partnerEvidence as PartnerEvidence | undefined;
+  if (!evidence?.figures?.length) return out;
+  const all = candidates(evidence);
+  const knownPlaces = [...new Set(all.map((c) => c.place).filter(Boolean))];
+  const places = new Map(proofPlaces(profile).map((p) => [p.key, p]));
+  const found = (key: string | undefined, c: Candidate) => {
+    const place = key && places.get(key);
+    if (!place) return;
+    const here = out.get(place.key) ?? { place, figures: [] };
+    if (!here.figures.includes(c.figure)) here.figures.push(c.figure);
+    out.set(place.key, here);
+  };
+  for (const passage of clientPassages(profile)) citedInText(passage, all, knownPlaces, (c, named, sentence) => { if (named || !CREDITS_SOMEONE.test(sentence)) found(passage.key, c); });
+  citedInCharts(profile, evidence, all, (c, place) => found(`${place.section}/overview`, c));
+  return out;
+}
+
+/** Proof and context as each is shown. A part that already credits a partner for what it says needs no context. */
+export function shownProof(profile: any, viewer: "client" | "team", based = basedOn(profile)): Map<string, PlacedProof[]> {
+  const out = placeProof(profile, viewer);
+  for (const [key, here] of out) {
+    if (!based.has(key)) continue;
+    const kept = here.filter(standsAlone);
+    if (kept.length) out.set(key, kept);
+    else out.delete(key);
+  }
+  return out;
+}
+
+export interface Callouts {
+  place: ProofPlace;
+  based: PlanFigure[];
+  proofs: PlacedProof[];
+}
+
+/** Every part of the plan partner research helped, in the plan's order, with how it helped. */
+export function planCallouts(profile: any, viewer: "client" | "team"): Map<string, Callouts> {
+  const based = basedOn(profile);
+  const proofs = shownProof(profile, viewer, based);
+  return new Map(proofPlaces(profile, viewer).flatMap((place): Array<[string, Callouts]> => {
+    const here = { place, based: based.get(place.key)?.figures ?? [], proofs: proofs.get(place.key) ?? [] };
+    return here.based.length || here.proofs.length ? [[place.key, here]] : [];
+  }));
+}
+
+/** The proof a client sees, and the only proof anything shown to a client may use. */
+export const clientProof = (profile: any): PlacedProof[] => [...shownProof(profile, "client").values()].flat();
 
 /** Which figures the plan cites, or null for a plan that has no record of the figures it was given. */
 export function figureUse(profile: any): FigureUse | null {
@@ -311,7 +405,7 @@ export function figureUse(profile: any): FigureUse | null {
   for (const { proof, place } of clientProof(profile)) {
     for (const id of proof.shownIds) {
       const c = all.find((x) => x.figure.id === id);
-      if (c) found(c, { section: place.target.section, label: `Proof: ${place.target.label}` });
+      if (c) found(c, { section: place.target.section, label: `${proof.level ? "Context" : "Proof"}: ${place.target.label}` });
     }
   }
 

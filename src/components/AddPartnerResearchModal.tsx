@@ -3,7 +3,9 @@ import { AlertTriangle, ArrowRight, BarChart3, ChevronDown, Database, FileText, 
 import * as api from "../api/client";
 import { formatSpend } from "../research/partnerReinforcement";
 import { describeLeftOut } from "../research/partnerData";
+import { UnmatchedList, unmatchedCount } from "./UnmatchedList";
 import { chartCaption } from "../research/partnerCharts";
+import { calloutLabel } from "../research/partnerProof";
 import { PartnerLogo } from "./PartnerLogo";
 import { PartnerResearchPicker } from "./PartnerResearchPicker";
 import { ResearchLibraryModal } from "./ResearchLibraryModal";
@@ -84,11 +86,13 @@ export function AddPartnerResearchModal({ planId, advertiserName, brief, current
         expectedRevision: preview.revision,
         datasetIds,
         pinned: reviewedPins,
+        match: preview.evidence.matches ? { matches: preview.evidence.matches, unmatched: preview.evidence.unmatched ?? [] } : null,
         narrative: preview.narrative.filter((c) => keptNarrative.has(c.path)),
         competitive: keepCompetitive ? preview.competitive : null,
         charts: (preview.charts || []).filter((c) => keptCharts.has(c.id)),
         highlights: (preview.highlights || []).filter((h) => keptHighlights.has(h.id)),
         proof: (preview.proof || []).filter((p) => keptProof.has(p.id)),
+        conflicts: preview.conflicts ?? [],
         proposals: preview.proposals.filter((p) => keptProposals.has(p.id)),
       });
       onApplied(result);
@@ -226,10 +230,19 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
         <span className="text-xs text-slate-600"><strong className="text-slate-900">{evidence.factCount}</strong> approved figures from {credits.join(", ")}</span>
       </div>
 
+      {preview.matchNotice && <p className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-900">{preview.matchNotice}</p>}
+      {(evidence.unmatched?.length ?? 0) > 0 && (
+        <details className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-xs text-slate-600">
+          <summary className="cursor-pointer"><strong className="text-slate-800">{unmatchedCount(evidence.unmatched!)} approved figures do not relate to this plan</strong>, so they were left out.</summary>
+          <p className="mt-2 text-[11px] text-slate-500">To use one anyway, go back and pin it.</p>
+          <UnmatchedList unmatched={evidence.unmatched!} />
+        </details>
+      )}
+
       {leftOut.length > 0 && (
         <details className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-xs text-amber-900">
           <summary className="cursor-pointer">
-            <strong>{leftOut.reduce((sum, d) => sum + d.approved - d.used, 0)} approved figures did not fit.</strong> The ones closest to the brief were used: {describeLeftOut(leftOut)}.
+            <strong>{leftOut.reduce((sum, d) => sum + d.approved - d.used, 0)} {leftOut.some((d) => d.matched) ? "relevant" : "approved"} figures did not fit.</strong> The ones closest to the brief were used: {describeLeftOut(leftOut)}.
           </summary>
           <p className="mt-2 text-[11px] text-amber-800">To make room, go back and choose fewer datasets, or reject figures this plan does not need in the library.</p>
           {leftOut.map((d) => (
@@ -268,10 +281,10 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
 
       <Section
         icon={<ShieldCheck className="w-3.5 h-3.5" />}
-        title="Proof beside the plan's decisions"
+        title="Proof and context beside the plan's decisions"
         note={errors.highlights ? "Proof could not be prepared either. Find highlights looks for both."
-          : proof.length === 0 ? `None. No figure directly backs up a point this plan makes.${currentProof ? " The plan keeps the proof it has." : ""}`
-          : currentProof ? "Tick the ones to use. They replace the plan's proof, except any you reworded, kept or hid; tick none to keep it all." : "The figure shown beside each part of the plan it backs up. Untick any that don't fit."}
+          : proof.length === 0 ? `None. No figure backs up a point this plan makes or adds useful context.${currentProof ? " The plan keeps the proof it has." : ""}`
+          : currentProof ? "Tick the ones to use. They replace the plan's proof, except any you reworded, kept or hid; tick none to keep it all." : "The figure shown beside each part of the plan it backs up, or adds context to. Untick any that don't fit."}
       >
         <ul className="space-y-1.5">
           {proof.map((p) => (
@@ -279,9 +292,9 @@ function Review({ preview, keptNarrative, onToggleNarrative, keepCompetitive, on
               <label className={`flex items-start gap-2 cursor-pointer rounded-xl border px-3 py-2.5 ${keptProof.has(p.id) ? "border-indigo-200 bg-indigo-50/50" : "border-slate-200"}`}>
                 <input type="checkbox" checked={keptProof.has(p.id)} onChange={() => onToggleProof(p.id)} className="mt-0.5 h-3.5 w-3.5 accent-indigo-600" />
                 <span className="min-w-0 text-xs text-slate-700">
-                  <span className="font-semibold">{p.target.label}</span> <span className="text-slate-400">{p.credit}</span>
+                  <span className="font-semibold">{p.target.label}</span> <span className="text-slate-400">{calloutLabel(p)}</span>
                   {p.target.excerpt && <span className="block text-[11px] text-slate-500">{p.target.excerpt.length > 110 ? `${p.target.excerpt.slice(0, 110)}…` : p.target.excerpt}</span>}
-                  <span className="block mt-0.5 text-[11px] text-emerald-800">{p.sentence || p.figures[0].statement} <b>{p.figures[0].display}</b></span>
+                  <span className={`block mt-0.5 text-[11px] ${p.level ? "text-slate-600" : "text-emerald-800"}`}>{p.sentence || p.figures[0].statement} <b>{p.figures[0].display}</b></span>
                 </span>
               </label>
             </li>

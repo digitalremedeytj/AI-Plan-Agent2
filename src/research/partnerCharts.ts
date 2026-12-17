@@ -226,7 +226,8 @@ function sameMeasure(a: Candidate, b: Candidate): boolean {
 
 const largest = <T,>(groups: T[][]): T[] => groups.reduce((best, g) => (g.length > best.length ? g : best), [] as T[]);
 
-const placeLabel = (geography: string) => geography.replace(/\s*\bDMA\b/i, "").trim();
+// "Detroit (DMA)" and "Detroit DMA" are both "Detroit"; without the first pattern the brackets stayed.
+const placeLabel = (geography: string) => geography.replace(/\s*\(\s*DMA\s*\)|\s*\bDMA\b/i, "").trim();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**

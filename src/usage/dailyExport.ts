@@ -52,6 +52,7 @@ export const USE_ACTIONS: ReadonlySet<string> = new Set([
   "performance_upload",
   "research_upload",
   "partner_research",
+  "partner_conflicts",
 ]);
 
 export interface DailyExportDay {

@@ -9,6 +9,8 @@
 // Values are copied onto the plan, so a saved plan does not move when the library does. No rule or
 // prompt here may name a partner. Pure: shared by the server and the browser.
 
+import { heldEverywhere } from "./partnerConflicts";
+import { matchedTo } from "./partnerMatch";
 import { publisherKey } from "../qa/publisherSelection";
 import { isPersonaShared } from "./personaVisibility";
 import { creditForPlan, factPeriod, scrubForAdvertiser, toPlanFigure, type PartnerEvidence, type PartnerProvider, type PartnerProviderId, type PlanFigure, type ResearchDataset, type ResearchFact } from "./partnerData";
@@ -96,7 +98,8 @@ export function supportProblem(h: Pick<PartnerHighlight, "meaning" | "supports">
 export function clientHighlights(profile: any): PartnerHighlight[] {
   if (hiddenIn(profile).has(DATA_PARTNERS_SECTION)) return [];
   const list: PartnerHighlight[] = profile?.partnerEvidence?.highlights || [];
-  return list.filter((h) => !h.hidden).map((h) => (supportProblem(h, profile) ? { ...h, meaning: "", supports: undefined } : h));
+  const held = heldEverywhere(profile);
+  return list.filter((h) => !h.hidden && !h.shownIds.some((id) => held.has(id))).map((h) => (supportProblem(h, profile) ? { ...h, meaning: "", supports: undefined } : h));
 }
 
 /** The same without what is only for the team: how it was built, and the figures it does not show. */
@@ -223,11 +226,11 @@ The reader is the client. They want to know what the data says about their audie
 Choosing:
 1. At most ${MAX_HIGHLIGHTS} highlights, the strongest first, and 3 is often enough. Fewer is better than filler. An empty list is a good answer when no figure bears on this plan.
 2. Each must bear directly on what this client sells and how this plan sells it: what the audience wants from the category, how they watch, browse and buy, whether they are in the market, what competitors do. A trait that only happens to differ from average (a degree, a hobby, a life stage with no tie to the product) is not a highlight, however striking. Each must tell a different story from the others. When the figures show how this audience watches or browses, or where competitors advertise, include the best of those: it backs the media mix. Do not repeat what a listed chart already shows.
-3. Notes in brackets come from the data. "stands out": clearly above average and about enough people, so between two relevant findings prefer it. "small group": too few people to lead a highlight. "about average": never present it as a difference. "pinned" and "key highlight": a planner or the research library marked it; a hint, not an order.
+3. Notes in brackets come from the data. "stands out": clearly above average and about enough people, so between two relevant findings prefer it. "small group": too few people to lead a highlight. "about average": never present it as a difference. "pinned" and "key highlight": a planner or the research library marked it; a hint, not an order. "may help" names the parts of the plan it was matched to before they were written; judge it again against what they now say.
 4. figures: the figure the headline is about comes first. Then add the others it rests on. If the headline says something is the largest, top or leading, cite every figure in that breakdown so it can be checked.
 
 Words:
-5. headline: one plain sentence of 4 to 12 words, in the present tense, saying what was found in words the client would use, not the survey's. No numbers and no amounts in words ("half", "twice"). A number that only describes the group or question, such as "under 35", is fine when it is in the figure's own sentence. If the figure says people do NOT do something, so must the headline. Say who it is about. Never widen the place or the group: one ZIP code is "one Troy ZIP code", not "Troy", and a figure for several markets is about those, not "the target markets". Say "more likely" only when an index is given, "most" only when the share is over half, and "some" when it is under 40% ("Some Boston residents", not "Boston residents"). Do not compare one figure with another unless rule 8 puts them in one chart.
+5. headline: one plain sentence of 4 to 12 words, in the present tense, saying what was found in words the client would use, not the survey's. No numbers and no amounts in words ("half", "twice"). A number that only describes the group or question, such as "under 35", is fine when it is in the figure's own sentence. If the figure says people do NOT do something, so must the headline. Say who it is about. Never widen the place or the group: one ZIP code is "one Troy ZIP code", not "Troy", and a figure for several markets is about those, not "the target markets". Say "more likely" only when an index is given, "most" only when the share is over half, and "some" when it is under 40% ("Some Boston residents", not "Boston residents"). "Some" is for people, never for money: spend is the largest, or it goes to something. Do not compare one figure with another unless rule 8 puts them in one chart.
 6. meaning: one sentence of 8 to 25 words linking the finding to a decision in the plan. Word it as support, never as cause: "Supports leading with CTV, where this audience already watches." Not "We chose CTV because...". A figure never "proves" or "confirms" a decision. No numbers, budget shares, promises of results, or channels the plan does not use. Say a channel leads only if it is marked the largest. If the figure only describes the market and supports no decision, say what it tells the client about the opportunity.
 7. supports: the one decision (D1, D2, ...) it truly backs up, or empty. The figure must show the thing the decision rests on, not something it might imply: what people watch can support a TV channel, why they buy cannot; a degree says nothing about working from home. Never force a link. Empty is fine.
 8. compare: use it only when three or more of the cited figures belong in one chart, otherwise "none".
@@ -293,6 +296,7 @@ export function planHighlightsInput(profile: any, datasets: ResearchDataset[], a
       ...strengthNotes(strengthOf(fact, source.pairs)),
       ...(evidence?.pinned?.includes(fact.id) ? ["pinned"] : []),
       ...(marked.has(fact.id) ? ["key highlight"] : []),
+      ...(matchedTo(fact.id, { matches: evidence?.matches ?? [] }) ? [`may help ${matchedTo(fact.id, { matches: evidence?.matches ?? [] })}`] : []),
     ];
     const details = [`figure: ${now.figure}`, `measure: ${now.measure}`, now.population && `population: ${now.population}`, now.geography && `geography: ${now.geography}`, now.period && `period: ${now.period}`, `source: ${now.credit}`].filter(Boolean);
     return `[${refOf.get(fact.id)}] ${now.statement} (${details.join("; ")})${notes.length ? ` [${notes.join("; ")}]` : ""}`;

@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PARTNER_PROVIDERS, toPlanFigure, type ResearchDataset, type ResearchFact } from "./partnerData";
 import { highlightFigures, planHighlightsInput, supportProblem, withPlanHighlights } from "./planHighlights";
-import { PROOF_INSTRUCTION, clientProof, keepProof, measuredIn, mergeProof, namesPublisher, normalizeProof, placeProof, proofInput, proofPlaces, rebuildProof, withoutHiddenProof, type PartnerProof } from "./partnerProof";
-import { figureUse } from "./citedFigures";
+import { PROOF_INSTRUCTION, keepProof, measuredIn, mergeProof, namesPublisher, normalizeProof, placeProof, proofInput, proofPlaces, rebuildProof, withoutHiddenProof, type PartnerProof } from "./partnerProof";
+import { basedOn, clientProof, figureUse, planCallouts } from "./citedFigures";
 import { withoutInternalResearch } from "./partnerShare";
 import { applyOps } from "../assistant/operations";
 
@@ -35,13 +35,13 @@ const plan = (datasets: ResearchDataset[], o: Record<string, any> = {}): any => 
   };
 };
 
-interface Pick { place: string; sentence?: string; facts: ResearchFact[]; fit?: string }
+interface Pick { place: string; sentence?: string; facts: ResearchFact[]; against?: ResearchFact[]; fit?: string }
 /** Answers as the model would, naming a place by its key. */
 function find(p: any, datasets: ResearchDataset[], items: Pick[], dropped: string[] = []): PartnerProof[] {
   const ask = planHighlightsInput(p, datasets, { planAdvertiser: ADVERTISER, plan: "", places: proofInput(p) })!;
   const ref = (map: Map<string, any>, is: (v: any) => boolean) => [...map].find(([, v]) => is(v))?.[0] ?? "X99";
   return normalizeProof({
-    proof: items.map((i) => ({ place: ref(ask.places, (x) => x.key === i.place), because: "", sentence: i.sentence ?? "", fit: i.fit ?? "direct", figures: i.facts.map((f) => ref(ask.figures, (id) => id === f.id)) })),
+    proof: items.map((i) => ({ place: ref(ask.places, (x) => x.key === i.place), because: "", sentence: i.sentence ?? "", fit: i.fit ?? "direct", figures: i.facts.map((f) => ref(ask.figures, (id) => id === f.id)), against: (i.against ?? []).map((f) => ref(ask.figures, (id) => id === f.id)) })),
   }, ask, datasets, { planAdvertiser: ADVERTISER, newId: () => `p${++n}`, onDropped: (r) => dropped.push(r) });
 }
 const withProof = (p: any, proof: PartnerProof[]) => ({ ...p, partnerEvidence: { ...p.partnerEvidence, proof } });
@@ -250,4 +250,122 @@ test("visible proof cites its figures, where it is shown", () => {
   const cited = { ...p, partnerEvidence: withPlanHighlights(p.partnerEvidence, [], highlightFigures(proof, p.partnerEvidence, [d], ADVERTISER), proof) };
   assert.deepEqual(figureUse(cited)!.cited[0].places, [{ section: "insights", label: "Proof: Takeaway 1" }]);
   assert.equal(figureUse(withProof(p, proof.map((x) => ({ ...x, hidden: true }))))!.cited.length, 0);
+});
+
+const spendShare = (what: string, n: number) => fact(`${what} accounted for ${n}% of competitive advertising spend.`, `${n}%`, { population: "Competitors", geography: "Seven markets" });
+
+test("proof may say a figure leads when the rest of its breakdown shows it", () => {
+  const [video, display, mobile] = [spendShare("Video on demand", 32), spendShare("Browser display", 19), spendShare("Mobile web", 3)];
+  const d = dataset([video, display, mobile]);
+  const p = plan([d]);
+  const say = { place: "channels/ctv", sentence: "Video on demand leads competitor advertising spend" };
+  const [proof] = find(p, [d], [{ ...say, facts: [video], against: [display, mobile] }]);
+  assert.equal(proof.sentence, "Video on demand leads competitor advertising spend");
+  assert.deepEqual(proof.shownIds, [video.id], "the breakdown is checked, not shown");
+  // Saving rebuilds it from the library, and the claim must survive that.
+  assert.equal(rebuildProof([proof], [d], { planAdvertiser: ADVERTISER })[0].sentence, proof.sentence);
+  assert.doesNotMatch(JSON.stringify(withoutInternalResearch(withProof(p, [proof])).partnerEvidence.proof), /againstIds/);
+  // Without the breakdown, or when another is larger, the claim is dropped.
+  assert.equal(find(p, [d], [{ ...say, facts: [video] }]).length, 0);
+  assert.equal(find(p, [d], [{ ...say, sentence: "Browser display leads competitor advertising spend", facts: [display], against: [video, mobile] }]).length, 0);
+});
+
+// ---- Context and "Based on" ----
+
+const DEVICE = { deviceTypeIndex: { overview: "Connected TV leads this audience's device use." }, demographics: { overview: "The audience is mostly aged 25 to 44." } };
+const adSpend = () => fact("Broadband competitors spent $4,986,715 on ad-supported video on demand.", "$4,986,715", { measure: "spend", population: "Broadband competitors", geography: "Seven markets" });
+const device = (f: ResearchFact, o: Partial<Pick> = {}): Pick => ({ place: "deviceShare/overview", facts: [f], fit: "context", sentence: "Broadband competitors buy ad-supported video on demand", ...o });
+
+test("a figure worth knowing but not proof is kept as context, with the partner's value", () => {
+  const d = dataset([adSpend()]);
+  const p = plan([d], DEVICE);
+  const [c] = find(p, [d], [device(d.facts[0])]);
+  assert.deepEqual([c.level, c.figures[0].display, c.figures[0].caption.includes("Seven markets")], ["context", "$4,986,715", true]);
+  assert.equal(rebuildProof([c], [d], { planAdvertiser: ADVERTISER })[0].level, "context", "saving keeps it from being promoted to proof");
+});
+
+test("context that talks about the plan gives way to the partner's own sentence", () => {
+  const d = dataset([adSpend()]);
+  const [c] = find(plan([d], DEVICE), [d], [device(d.facts[0], { sentence: "Broadband competitor video spend supports this plan" })]);
+  assert.equal(c.sentence, "");
+});
+
+test("a figure that argues against a place is neither proof nor context", () => {
+  const d = dataset([adSpend()]);
+  const dropped: string[] = [];
+  assert.deepEqual(find(plan([d], DEVICE), [d], [device(d.facts[0], { fit: "against" })], dropped), []);
+  assert.match(dropped[0], /argues against/);
+});
+
+test("context about something other than media is not shown beside device share", () => {
+  const d = dataset([cost()]);
+  assert.deepEqual(find(plan([d], DEVICE), [d], [device(d.facts[0], { sentence: "" })]), []);
+});
+
+test("a plan has little context: one for a place, four in all, and none where there is proof", () => {
+  const facts = Array.from({ length: 8 }, (_, i) => fact(`${41 + i}% of Detroit residents stream channel ${"abcdefgh"[i]} on TV.`, `${41 + i}%`));
+  const d = dataset(facts);
+  const p = plan([d], DEVICE);
+  const ctx = (place: string, i: number): Pick => ({ place, facts: [facts[i]], fit: "context" });
+  const found = find(p, [d], [ctx("channels/ctv", 0), { place: "channels/ctv", facts: [facts[1]] }, ctx("intro/intro", 2), ctx("intro/intro", 3), ctx("deviceShare/overview", 4), ctx("demographics/overview", 5), ctx("insights/takeaway/0", 6), ctx("insights/takeaway/1", 7)]);
+  assert.equal(found.filter((f) => f.level).length, 4);
+  assert.deepEqual(found.filter((f) => f.target.item === "ctv").map((f) => f.level), [undefined]);
+  assert.equal(found.filter((f) => f.target.item === "intro").length, 1);
+});
+
+test("context steps aside for proof found later, and returns when that proof is hidden", () => {
+  const d = dataset([streams(), adSpend()]);
+  const p = plan([d], DEVICE);
+  const [context] = find(p, [d], [{ place: "channels/ctv", facts: [d.facts[1]], fit: "context", sentence: "" }]);
+  const [proof] = find(p, [d], [{ place: "channels/ctv", facts: [d.facts[0]] }]);
+  const at = (list: PartnerProof[], viewer: "client" | "team" = "client") => (placeProof(withProof(p, list), viewer).get("channels/ctv") ?? []).map((x) => x.proof.level ?? "proof");
+  assert.deepEqual(at([{ ...context, edited: true }, proof]), ["proof"]);
+  assert.deepEqual(at([context, { ...proof, hidden: true }]), ["context"]);
+  assert.deepEqual(at([context, { ...proof, hidden: true }], "team"), ["context", "proof"], "the planner can bring it back");
+});
+
+test("a part that states a partner's figure is credited to it, until the figure is edited out", () => {
+  const d = dataset([cost()]);
+  const text = "Acme Panel found that 53% of Detroit residents weigh cost when selecting a provider.";
+  const p = plan([d], { takeaways: ["Movers want service on day one.", text] });
+  assert.deepEqual([...basedOn(p)].map(([key, b]) => [key, b.figures[0].figure]), [["insights/takeaway/1", "53%"]]);
+  assert.equal(basedOn({ ...p, takeaways: [text.replace("53%", "Many")] }).size, 0);
+});
+
+test("a chart value taken from a partner credits its section", () => {
+  const d = dataset([fact("58% of Detroit residents are women.", "58%")], { provider: "gwi" });
+  const p = plan([d], { demographics: { overview: "The audience leans female.", genderChartData: [{ gender: "Female", value: 58, source: "GWI 2026" }] }, partnerEvidence: { providers: PARTNER_PROVIDERS.filter((x) => x.id === "gwi") } });
+  assert.deepEqual([...basedOn(p).keys()], ["demographics/overview"]);
+});
+
+test("a number the text credits to someone else is never credited to a partner", () => {
+  const d = dataset([cost()]);
+  const p = plan([d], { takeaways: ["According to Pew Research, 53% of Detroit residents weigh cost when selecting an internet provider."] });
+  assert.equal(basedOn(p).size, 0);
+});
+
+test("a part already based on a partner's figure shows no context, and the share link does not send it", () => {
+  const d = dataset([cost(), adSpend()]);
+  const p = plan([d], { ...DEVICE, intro: "Acme Panel found 53% of Detroit residents weigh cost when selecting an internet provider." });
+  const [context] = find(p, [d], [{ place: "intro/intro", facts: [d.facts[1]], fit: "context", sentence: "" }]);
+  const withContext = withProof(p, [context]);
+  assert.deepEqual(planCallouts(withContext, "client").get("intro/intro")!.proofs, []);
+  const shared = withoutInternalResearch(withContext);
+  assert.doesNotMatch(JSON.stringify(shared), /4,986,715/);
+});
+
+test("hiding the Data Partners section keeps the credit for a number in the text, and nothing else", () => {
+  const d = dataset([cost(), adSpend()]);
+  const p = plan([d], { intro: "Acme Panel found 53% of Detroit residents weigh cost when selecting an internet provider.", hiddenSections: ["dataPartners"] });
+  const shared = withoutInternalResearch(p);
+  assert.deepEqual(shared.partnerEvidence.figures.map((f: any) => f.figure), ["53%"]);
+  assert.equal(planCallouts(shared, "client").get("intro/intro")!.based.length, 1);
+});
+
+test("a careless sentence about spend or context gives way to the partner's, and the figure stays", () => {
+  const d = dataset([adSpend()]);
+  const p = plan([d], DEVICE);
+  const sentence = "Most broadband competitor advertising goes to video on demand";
+  const found = find(p, [d], [{ place: "channels/ctv", facts: d.facts, sentence }, device(d.facts[0], { sentence })]);
+  assert.deepEqual(found.map((f) => [f.target.item, f.sentence]), [["ctv", ""], ["overview", ""]]);
 });

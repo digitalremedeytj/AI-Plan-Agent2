@@ -28,6 +28,7 @@ export const PARTNER_RESEARCH_TOPICS: HelpTopic[] = [
   { id: "on-the-plan", title: "What you get on the plan" },
   { id: "findings", title: "What the research says" },
   { id: "proof", title: "Proof beside a decision" },
+  { id: "conflicts", title: "When research disagrees" },
   { id: "index", title: "Explain an index" },
   { id: "client", title: "Share it with a client" },
   { id: "current", title: "Keep it current" },
@@ -151,8 +152,9 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <Steps>
           <p>Enter the advertiser and check the <Ui>Vertical</Ui>. It is filled in for you, and it helps find research that fits.</p>
           <p>Tick the research you want. Approved research made for this advertiser is already ticked.</p>
-          <p>Open <Ui>Preview figures</Ui> to see which figures are expected to be used. Pin any the plan should include.</p>
-          <p>Generate the plan as usual. The findings and the proof beside each decision arrive a few minutes after the plan opens, once its audience segments are in.</p>
+          <p>Open <Ui>Preview figures</Ui> to see which figures are likely to be used. Pin any the plan must include. The final choice is made when the plan runs, and figures that do not relate to it are left out.</p>
+          <p>Generate the plan. If the research covers markets the plan doesn't, you are asked about them first.</p>
+          <p>The findings and the proof beside each decision arrive a few minutes after the plan opens, once its audience segments are in.</p>
         </Steps>
         <Example caption="Suggestions are never ticked for you, because the research was made for someone else.">
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
@@ -162,6 +164,10 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           </div>
         </Example>
         <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Subhead>If you are asked about markets</Subhead>
+            <p className="mt-1">This happens when the plan is National, or targets none of the markets in this advertiser's research. Tick only places the client serves, then click <Ui>Target selected markets</Ui>. This changes the plan's reach and budget. To leave the plan as it is, click <Ui>Keep National</Ui>: the research is still used. You aren't asked again unless the research or the plan's markets change.</p>
+          </div>
           <div>
             <Subhead>When something is suggested</Subhead>
             <p className="mt-1">The topic or market has to fit your brief. Being in the same vertical is not enough. The line under each suggestion says why it was picked.</p>
@@ -312,7 +318,16 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <Tip><b>Hide, don't remove, what you never want back.</b> Find highlights can suggest a removed one again. It remembers the ones you hid.</Tip>
       </Topic>
 
-      <Topic id="proof" title="Proof beside a decision" intro="When a partner figure backs up a point in the plan, it appears right next to that point, after the words “Supported by”. The client sees the evidence where the decision is.">
+      <Topic id="proof" title="Proof beside a decision" intro="Wherever partner research helped a part of the plan, a short note says so, right next to it. The client sees the evidence where the decision is.">
+        <div>
+          <Subhead>The three kinds of note</Subhead>
+          <dl className="mt-2 space-y-3">
+            <Place name="Based on">The text or chart states the partner's own figure. Click it to read the figures. It can't be hidden, because it is the credit for a number on the page. Edit the number out and it goes too.</Place>
+            <Place name="Supported by">A partner figure backs up what the plan says there.</Place>
+            <Place name="Context from">The figure doesn't prove the point, but it is useful to know there. For example, which screens competitors advertise on, beside the devices your audience uses. It is gray, so nobody takes it for proof.</Place>
+          </dl>
+          <p className="mt-2">Context appears only where there is no stronger note, and in at most four places in a plan.</p>
+        </div>
         <Example caption="Click the eye under “What you see” and watch what the client sees. Nothing here is saved.">
           <ProofDemo />
         </Example>
@@ -321,7 +336,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <ul className="mt-2 flex flex-wrap gap-1.5">
             {["Introduction", "Audience analysis", "Personas", "Audience segments", "Takeaways", "Recommendations", "Markets", "Media types", "CTV publishers", "Top domains", "Devices", "Demographics", "Timing"].map((t) => <li key={t} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700">{t}</li>)}
           </ul>
-          <p className="mt-2">On a persona it is inside the card, under the summary, so open the persona to see it. Most parts of a plan will have none, and some plans have none at all. A figure is shown only when it clearly backs up the point. Nothing tells the client that one is missing.</p>
+          <p className="mt-2">On a persona it is inside the card, under the summary, so open the persona to see it. Most parts of a plan will have none, and some plans have none at all. A figure is shown only when it backs up the point or is worth knowing there. Nothing tells the client that one is missing.</p>
         </div>
         <div>
           <Subhead>Read each one before you share</Subhead>
@@ -337,16 +352,39 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
             </div>
           </div>
         </div>
-        <p><b>Find them all.</b> In the Data Partners section, under the findings, there is a link to each part of the plan that has proof. <Ui>Hide all proof from clients</Ui> is there too.</p>
+        <p><b>Find them all.</b> In the Data Partners section, under the findings, there is a link to each part of the plan that has a note. <Ui>Hide all proof and context from clients</Ui> is there too.</p>
         <div>
           <Subhead>When the plan changes</Subhead>
           <dl className="mt-2 space-y-3">
             <Place name="You change the budget">The proof stays.</Place>
-            <Place name="You edit the text or persona it backs up">Clients stop seeing the proof, and you are asked if it still fits. Click <Ui>Keep</Ui> to show it again, or <Ui>Remove</Ui>. The same happens on personas with proof when you click <Ui>Update summaries</Ui>.</Place>
+            <Place name="You edit the text or persona it backs up">Clients stop seeing the proof or context, and you are asked if it still fits. Click <Ui>Keep</Ui> to show it again, or <Ui>Remove</Ui>. The same happens on personas with proof when you click <Ui>Update summaries</Ui>.</Place>
             <Place name="You remove or hide that part">Its proof goes with it, and comes back if you bring the part back.</Place>
             <Place name="You add something new">It has no proof until you click <Ui>Find highlights</Ui>.</Place>
           </dl>
         </div>
+      </Topic>
+
+      <Topic id="conflicts" title="When research disagrees with the plan" intro="Sometimes a partner's figure differs from ours, or argues against something the plan says. You decide what to do. Clients never see that they disagreed.">
+        <p>When a new plan's research has been read, about a minute after the plan appears, a window opens if there is anything to decide. Click <Ui>Later</Ui> to come back to it: the Data Partners section keeps a notice with a <Ui>Review</Ui> button.</p>
+        <div>
+          <Subhead>The numbers differ</Subhead>
+          <p className="mt-1">A partner measured the same thing as a chart, for the same people and place, and got a clearly different answer. New plans start with the choice set in Settings, normally the partner's figure.</p>
+          <dl className="mt-2 space-y-3">
+            <Place name="Use the partner's figure">The chart and the text change to it. The chart's other values are adjusted so it still adds up to 100%, and are labeled as our estimates. A chart built on published figures, such as Census data, keeps them until you choose this.</Place>
+            <Place name="Keep ours, show theirs as context">The chart stays. The partner's figure appears beside it as a “Context from” note.</Place>
+            <Place name="Keep ours, leave theirs out">The chart stays, and the partner's figure is not shown beside it.</Place>
+          </dl>
+        </div>
+        <div>
+          <Subhead>The research argues against the plan</Subhead>
+          <p className="mt-1">For example, the plan is about people ready to switch, and a figure says most are not planning to.</p>
+          <dl className="mt-2 space-y-3">
+            <Place name="Adjust the message">ScoutAI rewrites that text. You read it, and can edit it, before it is saved.</Place>
+            <Place name="Keep it as is">Nothing changes, and clients are not shown the figure in notes or findings.</Place>
+          </dl>
+        </div>
+        <p><b>Changed your mind?</b> Click <Ui>Change</Ui> in the Data Partners section, or go back to the earlier version in <Ui>History</Ui>.</p>
+        <Tip>You can share a plan with conflicts you haven't reviewed. The share window reminds you first.</Tip>
       </Topic>
 
       <Topic id="index" title="Explain an index to a client" intro="An index compares a group with the average, which is always 100. It is the number most often misread.">
@@ -373,14 +411,14 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <div>
           <Subhead>How to hide something</Subhead>
           <dl className="mt-2 space-y-3">
-            <Place name="One item">Click the eye on that finding, chart or “Supported by” line.</Place>
-            <Place name="All proof">Click <Ui>Hide all proof from clients</Ui> under the findings.</Place>
-            <Place name="A whole section">Point at the section and click the eye at its top right. Hiding the Data Partners section hides the findings, but not the “Supported by” lines. Hide those separately.</Place>
+            <Place name="One item">Click the eye on that finding, chart, “Supported by” or “Context from” line.</Place>
+            <Place name="All proof">Click <Ui>Hide all proof and context from clients</Ui> under the findings. “Based on” lines stay.</Place>
+            <Place name="A whole section">Point at the section and click the eye at its top right. Hiding the Data Partners section hides the findings, but not the notes beside each part of the plan. Hide those separately.</Place>
           </dl>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Audience icon={Eye} title="The client sees" tone="text-emerald-700" items={["Partner names and logos", "What was measured, where and when", "The findings and what they mean for the plan", "“Supported by” figures beside the plan's decisions", "Charts and competitor spend you leave showing"]} />
-          <Audience icon={Lock} title="Only your team sees" tone="text-slate-600" items={["Anything you hid", "The partner's original files", "The lists of figures used and not used, and your pins", "Who the research was made for", "Labels, warnings and reviewer notes"]} />
+          <Audience icon={Eye} title="The client sees" tone="text-emerald-700" items={["Partner names and logos", "What was measured, where and when", "The findings and what they mean for the plan", "“Based on”, “Supported by” and “Context from” notes", "Charts and competitor spend you leave showing"]} />
+          <Audience icon={Lock} title="Only your team sees" tone="text-slate-600" items={["Anything you hid", "The partner's original files", "The lists of figures used and not used, and your pins", "Who the research was made for", "Labels, warnings and reviewer notes", "Where the research disagreed with the plan"]} />
         </div>
       </Topic>
 
@@ -400,7 +438,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
         <div className="space-y-2">
           <Question ask="Can I use research made for another client?">Yes, if it fits. That client is never named in your plan. Research marked “This advertiser only” is hidden from the list until you untick <Ui>Hide research made for one advertiser only</Ui>, so think twice before using it.</Question>
           <Question ask="Why can't I tick some research?">None of its figures are approved yet. Click the “to review” link beside it, approve the right ones and save.</Question>
-          <Question ask="Why didn't the plan use a figure I approved?">Most likely there wasn't room, or others were closer to the brief. <Ui>Preview figures</Ui> shows which ones will not fit. Pin the one you want, then generate again or use <Ui>Update research</Ui>.</Question>
+          <Question ask="Why didn't the plan use a figure I approved?">Most likely it does not relate to this plan, or there wasn't room. Under <Ui>Data Partners</Ui> on the plan, open <Ui>Not related to this plan</Ui> to see the reasons. To use a figure anyway, pin it under <Ui>Preview figures</Ui>, then generate again or use <Ui>Update research</Ui>.</Question>
           <Question ask="Why are there only one or two findings, or none?">Only figures that say something about this plan are used. If none do, nothing is shown. Add research closer to the brief, or click <Ui>Find highlights</Ui> to look again.</Question>
           <Question ask="Why does a decision have no “Supported by” line?">No approved figure clearly backs it up, or the text already gives the figure. That is normal. To look again, click <Ui>Find highlights</Ui>. Research about the same medium, market or audience gives the best chance.</Question>
           <Question ask="Can I write my own finding or proof?">You can reword any that are there, but not add one from scratch. Pin the figure you want in <Ui>Update research</Ui> to make it more likely to be used.</Question>
@@ -411,7 +449,7 @@ export function PartnerResearchGuide({ goTo }: { goTo: (topicId: string) => void
           <Question ask="Can I correct a number on a chart?">Not on the plan. Correct the figure in the library, save it, then use <Ui>Update research</Ui> on the plan.</Question>
           <Question ask="What happens to old plans if I reject a figure or remove research?">Nothing changes on plans already made. The figure just can't be used in new ones.</Question>
           <Question ask="The text changed after I added research. Can I undo it?">Yes. Open <Ui>History</Ui> on the plan and restore the version from before.</Question>
-          <Question ask="Who can do all this?">Anyone signed in can upload, review, label and use research. Admins and editors also manage the list of verticals and the partner logos in Settings.</Question>
+          <Question ask="Who can do all this?">Anyone signed in can upload, review, label and use research. Admins and editors also manage the list of verticals, the partner logos, what happens when figures disagree, and whether the markets question is asked, in Settings.</Question>
         </div>
       </Topic>
     </>

@@ -534,7 +534,7 @@ export async function updatePlan(
 export interface PlanVersionSummary {
   id: string;
   planId: string;
-  reason: "original" | "editing" | "scout" | "qa_fixes" | "recap" | "restore" | "media_plan" | "content_refresh" | "persona_summaries" | "regenerate" | "partner_research";
+  reason: "original" | "editing" | "scout" | "qa_fixes" | "recap" | "restore" | "media_plan" | "content_refresh" | "persona_summaries" | "regenerate" | "partner_research" | "partner_conflicts";
   createdAt: string;
   createdBy: string;
   planRevision: number;
@@ -1097,13 +1097,26 @@ export interface PartnerResearchPreview {
   leftOut?: import("../research/partnerData").PartnerLeftOut[];
   /** Pins whose figure is no longer approved or whose research is not chosen. */
   droppedPins?: number;
+  /** Why the figures were chosen by shared words instead of by what they can help. */
+  matchNotice?: string | null;
   narrative: import("../research/partnerReinforcement").NarrativeChange[];
   proposals: Array<import("../research/partnerReinforcement").AllocationProposal & { changes: Array<{ kind: string; label: string; before: string; after: string; channelId?: string }> }>;
   competitive: import("../research/partnerReinforcement").CompetitiveLandscape | null;
   charts?: import("../research/partnerCharts").PartnerChart[];
   highlights?: import("../research/planHighlights").PartnerHighlight[];
   proof?: import("../research/partnerProof").PartnerProof[];
+  /** Figures that argue against what the plan says. Reviewed after the research is added. */
+  conflicts?: import("../research/partnerConflicts").PartnerConflict[];
   errors: { highlights?: string | null; narrative: string | null; proposals: string | null; competitive: string | null; charts?: string | null };
+}
+
+/** The text a set of choices would change. Saves nothing. */
+export async function previewConflictChoices(planId: string, body: { expectedRevision: number; choices: Record<string, string> }): Promise<{ revision: number; texts: import("../research/partnerConflicts").TextChange[]; check: import("../research/partnerConflictFind").TextToCheck[] }> {
+  return longRequest(`/api/plans/${encodeURIComponent(planId)}/partner-conflicts/preview`, { method: "POST", body: JSON.stringify(body) });
+}
+
+export async function applyConflictChoices(planId: string, body: { expectedRevision: number; choices: Record<string, string>; texts: import("../research/partnerConflicts").TextChange[] }): Promise<{ plan: StoredPlan }> {
+  return request(`/api/plans/${encodeURIComponent(planId)}/partner-conflicts/apply`, { method: "POST", body: JSON.stringify(body) });
 }
 
 /** Prepares partner research for a finished plan: rewritten narrative, landscape, budget moves. Changes nothing. */
@@ -1112,7 +1125,7 @@ export async function previewPartnerResearch(planId: string, body: { expectedRev
 }
 
 /** Writes a saved plan's research highlights and proof. Saves nothing: the caller adds them to the open plan. */
-export async function findPlanHighlights(planId: string, auto: boolean): Promise<{ highlights: import("../research/planHighlights").PartnerHighlight[]; proof: import("../research/partnerProof").PartnerProof[]; figures: import("../research/partnerData").PlanFigure[] }> {
+export async function findPlanHighlights(planId: string, auto: boolean): Promise<{ highlights: import("../research/planHighlights").PartnerHighlight[]; proof: import("../research/partnerProof").PartnerProof[]; conflicts: import("../research/partnerConflicts").PartnerConflict[]; figures: import("../research/partnerData").PlanFigure[] }> {
   return longRequest(`/api/plans/${encodeURIComponent(planId)}/partner-highlights`, { method: "POST", body: JSON.stringify({ auto }) });
 }
 
@@ -1123,11 +1136,14 @@ export async function applyPartnerResearch(
     expectedRevision: number;
     datasetIds: string[];
     pinned: string[];
+    /** The preview's match, so the same figures are used. Null when it chose by word matching. */
+    match: import("../research/partnerMatch").ResearchMatch | null;
     narrative: PartnerResearchPreview["narrative"];
     competitive: PartnerResearchPreview["competitive"];
     charts: import("../research/partnerCharts").PartnerChart[];
     highlights: import("../research/planHighlights").PartnerHighlight[];
     proof: import("../research/partnerProof").PartnerProof[];
+    conflicts: import("../research/partnerConflicts").PartnerConflict[];
     proposals: PartnerResearchPreview["proposals"];
   },
 ): Promise<{ plan: StoredPlan; applied: string[]; stale: string[]; budgetChanges: number; missedPins?: string[] }> {

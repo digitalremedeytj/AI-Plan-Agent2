@@ -563,6 +563,8 @@ export interface SavedProfile {
   verticals?: string[];
   verticalsSource?: "planner" | "advertiser" | "suggested";
   briefTags?: string[];
+  /** The markets question the planner answered by keeping the plan's geography (researchMarkets.ts). Internal. */
+  researchMarketsKept?: string;
   targetPersonas?: string[];
   budget?: string;
   campaignLength?: string;

@@ -11,7 +11,7 @@ client's plan, and the rules that keep it trustworthy. This describes the featur
 ```
 files -> read into facts (OpenAI) -> a person approves -> labels -> chosen for a plan
                                                                         |
-                          buildPartnerDossier: the figures that fit, pins first
+              matched to the plan's sections -> buildPartnerDossier: pins first, then what fits
                                                                         |
          text that cites them | Data Partners panel | charts | competitive landscape
                                                                         |
@@ -39,7 +39,9 @@ files -> read into facts (OpenAI) -> a person approves -> labels -> chosen for a
 | `partnerData.ts` | Types, upload reading rules, review edits, the Partner Data dossier, credits, name removal, pins |
 | `datasetLabels.ts` | Who research is for, verticals, tags, suggestions, library filters |
 | `factReview.ts` | "Look closely" warnings, finding a figure in its file, merging a second reading |
-| `factRelevance.ts` | Ranks figures by the brief, shares the room between datasets |
+| `partnerMatch.ts` | The plan's sections and their questions, applying a match, checking one sent back by the browser |
+| `partnerMatchAsk.ts` | The matching call: grouping figures into rows, the prompt, reading the answer |
+| `factRelevance.ts` | Ranks figures by the brief's words, shares the room between datasets |
 | `libraryHealth.ts` | When data ends, age limits, the Coverage table, the brief's "no research" message |
 | `citedFigures.ts` | Which partner figures the plan on screen cites, and where |
 | `partnerCharts.ts` | "What the data shows": the checks that make a chart a fair comparison |
@@ -49,14 +51,16 @@ files -> read into facts (OpenAI) -> a person approves -> labels -> chosen for a
 | `partnerSections.ts` | The keys of the sections a planner can hide |
 | `planHighlights.ts` | What the research says on a plan: the choice, the meaning, what it supports, and the checks |
 | `partnerProof.ts` | Proof beside a part of the plan: which parts may have it, the checks, and where it still belongs |
+| `partnerConflicts.ts`, `partnerConflictFind.ts` | Where the research disagrees with the plan: finding it, the choices, and keeping it from clients |
+| `researchMarkets.ts` | The markets a brief's research covers, and when to ask about them |
 | `partnerSlides.ts` | Which slides a plan has, and their file names |
 
 Screens are in `src/components/`:
 
 - **Library:** `ResearchLibraryModal`, `KeyHighlights` and its `HighlightCard`, `SuggestLabelsPanel`, `DatasetLabelFields`, `CoveragePanel`,
   `FigureSourcePanel`, `FreshnessBadge`.
-- **Choosing research:** `PartnerResearchPicker`, `FigurePreview`, `useBriefLabels`.
-- **On the plan:** `AddPartnerResearchModal`, `DataPartnersPanel` and its `PlanHighlights`, `ProofLine`, `PartnerChartsPanel`,
+- **Choosing research:** `PartnerResearchPicker`, `ResearchMarketsModal`, `FigurePreview`, `useBriefLabels`.
+- **On the plan:** `AddPartnerResearchModal`, `ConflictReviewModal`, `DataPartnersPanel` and its `PlanHighlights`, `ProofLine`, `PartnerChartsPanel`,
   `CompetitiveLandscapePanel`, and the slides in `DataPartnersSlides`. A persona's proof is on its slide in
   `PersonaSlides`. Both open in the shared `SlideExportModal`.
 - **Settings:** `VerticalsSettings`.
@@ -124,9 +128,76 @@ Routes and the generation step are in `server.ts`. Opening a source file for rev
 - `placeProof(profile, "client")` is the only list a client should be shown. `PARTNER_PROOF_SECTION` in
   `hiddenSections` turns all of it off.
 - Anything that renames a persona must call `renamePersonaInEvidence`, as ScoutAI's edits do.
+- Proof may say a figure leads only when the model lists the rest of its breakdown and code finds each one
+  smaller (`againstIds`, team only). General display spend is not proof for retargeting.
 - A share under 40% has to be worded as "some", and a figure for several markets is never "the target
   markets". When the AI gets that wrong, the partner's own sentence is shown.
 - Whether a figure truly backs up a point is the AI's judgment. Read real results after changing the prompt.
+
+### The three callouts
+
+Each part of the plan the research helped says so, with one component (`ProofLine`) and one function
+(`planCallouts` in `citedFigures.ts`) behind the page, the share link, Markdown and the panel's links.
+
+| Callout | What it is | Where it comes from |
+| --- | --- | --- |
+| **Based on** | The text or chart states a partner's figure | `basedOn`, worked out from the plan each time, never stored |
+| **Supported by** | The figure backs up what it says | Proof, above |
+| **Context from** | Worth knowing there, proves nothing | Proof with `level: "context"` |
+
+- Context is the same record as proof, so editing, hiding, keeping and sharing cover both.
+- There is at most one context for a place and four in a plan, and none where a stronger callout is
+  shown (`placeProof`, `shownProof`). The prompt asks about every chart overview by name, because
+  without that some runs skipped them.
+- `basedOn` is stricter than the count of cited figures: a sentence that credits someone else
+  ("According to Pew Research, ...") is never credited to a partner with the same number.
+- **Based on has no hide button.** It is the credit for a number on the page. With the Data Partners
+  section hidden, a share link still carries just the figures it needs.
+- `clientProof` (in `citedFigures.ts`) is the only proof or context anything client-facing may use.
+- A careless sentence about spend or context is replaced by the partner's own. Elsewhere a sentence
+  that overstates its figure drops the proof, since the figure may have been stretched to fit.
+
+### Conflicts
+
+Where the research and the plan disagree. Rules are in `partnerConflicts.ts` (types, chart maths, what is
+held back) and `partnerConflictFind.ts` (finding, merging, the text).
+
+| Kind | Found | Until someone chooses |
+| --- | --- | --- |
+| `number`: a chart shows something else | By code, before anything is written. The matching step names the chart and brackets | The Settings default is used (`partnerConflictChoice`) |
+| `story`: a figure argues against the text | By the call that finds highlights, after delivery | The text stays, and the figure is held from clients |
+
+- **A false conflict costs more than a missed one.** The figure must be a share or index for the plan's own
+  audience and place, and its brackets must be readable in the partner's sentence, whatever the model says.
+  Timing charts are never compared.
+- There is one number conflict per chart, since a chart has to add up as a whole.
+- `withPartnerFigures` scales the rest of a chart to fit. **A published value that moves becomes our estimate and
+  loses its source.** Only a person can choose that: `startingChoice` falls back to context when `published` is set.
+- `choice` is what is in effect. **Unreviewed means no `reviewedAt`**, not no choice.
+- A finished plan's charts are never changed by updating its research: the conflict has no choice until someone makes one.
+- `heldEverywhere` and `heldBeside` are what keep a figure from clients. Anything new that shows a figure must use them.
+- `textsToCheck` shows a planner any text that still gives a figure the chart no longer does. It warns and never
+  blocks, since another subject can have the same percentage.
+- Context a planner chose is marked `chosen`, so it shows even beside a stronger callout.
+- `admitsConflict` refuses text that says figures disagree, including text a planner typed.
+- Choices go through `/partner-conflicts/preview` (the text, saves nothing) and `/apply` (charts recomputed by
+  code, checkpoint, revision check). The old chart and text stay on the conflict, so a choice can be reversed.
+
+### The markets question
+
+Asked in the browser after Generate is clicked, when the chosen research covers markets and the plan is National
+or shares none of them (`marketsQuestion` in `researchMarkets.ts`, shown by `ResearchMarketsModal`).
+
+- **Nothing is ticked**: research can cover places the client does not serve.
+- Only research made for this advertiser, or for nobody in particular, counts. More than 25 markets in one
+  dataset is a breakdown of the country (revenue by state) and is ignored.
+- `marketNamed` turns a partner's spelling into the picker's own entry. A name that fits two markets is dropped,
+  never guessed.
+- Choosing writes the brief's geography as picking by hand would. Keeping stores the question's key as
+  `researchMarketsKept` on the plan, so it is asked again only when the research or the plan's markets change. It is
+  dropped from share links.
+- Not asked for a channel plan retry, "Stricter Sourcing", "Deeper Recommendations" or a pinned Brief of Record.
+- The setting (`askResearchMarkets`) follows the team's settings today, not the revision an open plan is pinned to.
 
 ### Labels and suggestions
 
@@ -140,9 +211,23 @@ Routes and the generation step are in `server.ts`. Opening a source file for rev
 
 ### Choosing the figures
 
-`buildPartnerDossier` has a fixed amount of room. Pins go in first (up to 5), then figures ranked by
-how close they are to the brief. What did not fit is reported to the planner. The same function
-runs for the preview, a new plan and an update, so the preview is close to the result.
+**Matching comes first.** One model call (`matchResearch` in `server.ts`) reads every approved figure and
+says which sections of the plan each can help, how, and why. It runs beside the web research, so it adds
+no wait unless it is the slower of the two. Then `buildPartnerDossier` fills a fixed amount of room: pins
+first (up to 5), then matched figures, closest to the brief first.
+
+- **A figure that matched nothing is left out, even when there is room.** The planner sees why under
+  "Not related to this plan". Pinning a figure always puts it in.
+- **If nothing matches**, the plan is built without partner data and the planner is told.
+- **If matching fails or is too slow**, figures are chosen by the words they share with the brief, as
+  before, and the planner is told. It can never fail a run.
+- Each figure's line in the dossier ends with the sections it helps. The steps that estimate age, income
+  and timing, and that score channels, look for their own (`linesHelping`, `condensePartnerDossier`).
+- **Preview and apply must use the same match**, so the browser sends the preview's back and
+  `cleanMatch` checks it. A retried channel plan carries it in the checkpoint.
+- The preview on the brief cannot match, since the brief has not been researched yet. It ranks by words,
+  which is why it says "Likely figures".
+- The match and its reasons (`matches`, `unmatched`) are for the team only. `partnerShare.ts` drops both.
 
 ### What the plan keeps
 
@@ -198,6 +283,8 @@ All routes need a session. Writes use a revision check and answer 409 when someo
 | `GET /api/research/datasets/:id/files/:fileId/view` | The part of a file around a figure |
 | `POST /api/research/preview-selection` | Which figures would be used, for the chosen research and pins |
 | `POST /api/plans/:id/partner-highlights` | Finds what the research says about a plan, and the proof beside its decisions. Saves nothing |
+| `POST /api/plans/:id/partner-conflicts/preview` | The text a set of choices would change. Saves nothing |
+| `POST /api/plans/:id/partner-conflicts/apply` | Saves the choices, after a checkpoint |
 | `POST /api/plans/:id/partner-research/preview` | Prepares changes to a finished plan. Saves nothing |
 | `POST /api/plans/:id/partner-research/apply` | Saves what the planner kept, after a checkpoint |
 

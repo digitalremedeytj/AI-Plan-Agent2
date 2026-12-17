@@ -99,11 +99,11 @@ export function FigurePreview({ datasetIds, pinned, onPinnedChange, about }: Pro
               )}
               {all.length > MANY && <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search these figures…" aria-label="Search these figures" className="w-full text-[11px] px-2 py-1 border border-slate-200 rounded-md bg-white" />}
               {list("Pinned", all.filter(isPinned))}
-              {list("Expected to be used", selection.used.filter((f) => !isPinned(f)))}
-              {list("Will not fit", selection.leftOut.filter((f) => !isPinned(f)), "Pin one to make room for it.")}
+              {list("Likely figures", selection.used.filter((f) => !isPinned(f)), "The final choice is made when the plan runs: figures that do not relate to it are left out.")}
+              {list("May not be used", selection.leftOut.filter((f) => !isPinned(f)), "Pin one to make sure it is.")}
               {words.length > 0 && !all.some(matches) && <p className="text-[11px] text-slate-500">Nothing matches that search.</p>}
               <p className="text-[10px] text-slate-400">
-                Pin up to {MAX_PINNED_FIGURES}. The writer is asked to use pinned figures and you are told if one is missed.{"planId" in about ? "" : " The rest may shift slightly once the brief is researched."}
+                Pin up to {MAX_PINNED_FIGURES}. The writer is asked to use pinned figures and you are told if one is missed.
               </p>
             </>
           )}

@@ -2,6 +2,7 @@ import React from "react";
 import { ArrowDown, ArrowRight, ArrowUp, Check, Eye, EyeOff, Pencil, X } from "lucide-react";
 import { headlineProblem } from "../research/partnerHighlights";
 import { clientHighlights, meaningProblem, supportProblem, type PartnerHighlight } from "../research/planHighlights";
+import { heldEverywhere } from "../research/partnerConflicts";
 import type { PartnerProvider, ResearchFact } from "../research/partnerData";
 import { HighlightCard } from "./HighlightCard";
 import { PartnerLogo } from "./PartnerLogo";
@@ -31,6 +32,7 @@ export function PlanHighlights({ profile, isShareView, providers, onGoTo, onChan
     [next[i], next[i + by]] = [next[i + by], next[i]];
     onChange?.(next);
   };
+  const held = heldEverywhere(profile);
   const tidy = (s: string) => s.replace(/\s+/g, " ").trim();
   const save = () => {
     if (!editing) return;
@@ -50,6 +52,8 @@ export function PlanHighlights({ profile, isShareView, providers, onGoTo, onChan
     <div className="grid gap-3 md:grid-cols-2">
       {all.map((h, i) => {
         const isEditing = editing?.id === h.id;
+        // It argues against the plan, so clients do not get it until the text takes it into account.
+        const isHeld = h.shownIds.some((id) => held.has(id));
         const stale = isShareView ? null : supportProblem(h, profile);
         const provider = providers.find((p) => p.id === h.provider);
         return (
@@ -78,7 +82,7 @@ export function PlanHighlights({ profile, isShareView, providers, onGoTo, onChan
                   <button type="button" className={tool} onClick={() => onChange(all.filter((x) => x.id !== h.id))} aria-label="Remove highlight" title="Remove"><X className="h-3.5 w-3.5" /></button>
                 </div>
               ) : undefined}
-              badges={isShareView ? undefined : <Notes h={h} stale={stale} />}
+              badges={isShareView ? undefined : <Notes h={h} stale={stale} isHeld={isHeld} />}
             >
               {isEditing ? (
                 <textarea
@@ -114,14 +118,15 @@ export function PlanHighlights({ profile, isShareView, providers, onGoTo, onChan
 }
 
 /** What a planner should know before sharing. None of it reaches a client. */
-function Notes({ h, stale }: { h: PartnerHighlight; stale: string | null }) {
+function Notes({ h, stale, isHeld }: { h: PartnerHighlight; stale: string | null; isHeld: boolean }) {
   const lead = { statement: h.statement, figure: figureText(h), measure: "other" } as ResearchFact;
   const strength = h.visual.kind === "average" ? { index: h.visual.index } : h.visual.kind === "share" ? { share: h.visual.value } : {};
   const wording = !h.edited ? null
     : (h.headline && headlineProblem(h.headline, [lead], strength, h.visual.kind === "compare")) || (h.meaning && meaningProblem(h.meaning, lead)) || null;
-  if (!h.hidden && !h.sizeUnknown && !stale && !wording) return null;
+  if (!h.hidden && !h.sizeUnknown && !stale && !wording && !isHeld) return null;
   return (
     <>
+      {isHeld && <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Clients don't see this: it disagrees with the plan</span>}
       {h.hidden && <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Hidden from clients</span>}
       {h.sizeUnknown && <span className="text-[10px] text-slate-500">Group size not reported</span>}
       {stale && h.meaning && <span className="text-[11px] text-amber-800">Clients don't see what it means for the plan. {stale}.</span>}

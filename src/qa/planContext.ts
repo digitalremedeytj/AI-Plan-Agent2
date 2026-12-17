@@ -6,6 +6,7 @@
 // several live-run contradictions: the day and hour charts are TV-viewing baselines, and prose
 // written before they existed used them to time shopping and search.
 
+import { mixedSource } from "../research/partnerConflicts";
 import { PROFILE_CHARTS } from "./generationIntegrity";
 import { CONTEXT_LABEL } from "../research/findingBlurb";
 import { combinedPlan } from "../planning/planChannels";
@@ -46,7 +47,7 @@ export function describeCharts(profile: any): string {
     const measures = provenance === "national-baseline" && isTime
       ? "relative TV-viewing index (100 = average) - national TV-viewing time adjusted for this audience; it describes when they watch TV, not when they shop, search or browse"
       : WHAT_IT_MEASURES[chart.id];
-    const source = String(points[0]?.source ?? profile?.[chart.section]?.chartSource ?? "").slice(0, 160);
+    const source = String(mixedSource(points) || (points[0]?.source ?? profile?.[chart.section]?.chartSource ?? "")).slice(0, 160);
     const origin = provenance === "research"
       ? `research figures (${source})`
       : provenance === "national-baseline"

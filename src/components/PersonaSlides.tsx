@@ -175,8 +175,8 @@ function OnePersona({ persona: p, t }: { persona: SlidePersona; t: number }) {
 
 function Proof({ proof, t }: { proof: SlideProof; t: number }) {
   return (
-    <div style={{ flex: "1 1 0", minWidth: 0, background: "#EEF9F4", borderLeft: `6px solid ${SLIDE.teal}`, padding: "24px 28px", boxSizing: "border-box" }}>
-      <div style={{ ...eyebrow(t), marginBottom: 8 * t }}>Supported by {proof.credit}</div>
+    <div style={{ flex: "1 1 0", minWidth: 0, background: proof.context ? "#F6F7F9" : "#EEF9F4", borderLeft: `6px solid ${proof.context ? "#CBD5E1" : SLIDE.teal}`, padding: "24px 28px", boxSizing: "border-box" }}>
+      <div style={{ ...eyebrow(t), marginBottom: 8 * t }}>{proof.label}</div>
       <p style={body(21 * t)}>{proof.sentence}</p>
       <div style={{ display: "flex", alignItems: "baseline", flexWrap: "wrap", columnGap: 14, marginTop: 8 * t }}>
         <span style={{ fontSize: 32 * t, fontWeight: 700, lineHeight: 1.2, letterSpacing: "-0.02em" }}>{proof.display}</span>

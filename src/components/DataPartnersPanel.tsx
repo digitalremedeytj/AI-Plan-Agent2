@@ -1,11 +1,13 @@
 import React from "react";
-import { ArrowRightLeft, ChevronDown, Download, Eye, EyeOff, Lightbulb, Loader2, MapPin, Pin, RefreshCw, ShieldCheck } from "lucide-react";
-import { type FigureUse } from "../research/citedFigures";
+import { ArrowRightLeft, ChevronDown, Download, Eye, EyeOff, Lightbulb, Loader2, MapPin, Pin, RefreshCw, Scale, ShieldCheck } from "lucide-react";
+import { planCallouts, type Callouts, type FigureUse } from "../research/citedFigures";
 import { clientPeriod, type PartnerEvidence, type PartnerProvider } from "../research/partnerData";
 import { clientHighlights, sourceLines, type PartnerHighlight } from "../research/planHighlights";
 import { DATA_PARTNERS_SECTION, PARTNER_PROOF_SECTION } from "../research/partnerSections";
-import { placeProof, type PlacedProof } from "../research/partnerProof";
+import { shownConflicts } from "../research/partnerConflictFind";
+import { matchedTo } from "../research/partnerMatch";
 import { PartnerLogo } from "./PartnerLogo";
+import { UnmatchedList, unmatchedCount } from "./UnmatchedList";
 import { PlanHighlights } from "./PlanHighlights";
 import { SectionVisibilityButton } from "./SectionVisibilityButton";
 
@@ -35,18 +37,22 @@ interface Props {
   /** Opens whatever is folded around a proof, before the page scrolls to it. */
   onRevealProof?: (place: string) => void;
   findError?: string | null;
+  /** Opens the window for where the research and the plan disagree. Planners only. */
+  onReviewConflicts?: () => void;
 }
 
 export { DATA_PARTNERS_SECTION };
 
-export function DataPartnersPanel({ profile, evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport, onChangeHighlights, onFind, onRevealProof, finding = false, findError }: Props) {
+export function DataPartnersPanel({ profile, evidence, use, liveProviders, isShareView, isHidden, onToggleHidden, onUpdate, onExport, onChangeHighlights, onFind, onRevealProof, finding = false, findError, onReviewConflicts }: Props) {
   const providers = evidence.providers.map((p) => {
     const live = liveProviders?.find((l) => l.id === p.id);
     return { ...p, logoUrl: live?.logoUrl || p.logoUrl };
   });
+  const conflicts = React.useMemo(() => (onReviewConflicts ? shownConflicts(profile) : []), [profile, onReviewConflicts]);
+  const unreviewed = conflicts.filter((c) => !c.conflict.reviewedAt).length;
   const visible = isShareView ? clientHighlights(profile) : evidence.highlights ?? [];
 
-  const placed = isShareView ? [] : [...placeProof(profile, "team")];
+  const callouts = React.useMemo(() => (isShareView ? [] : [...planCallouts(profile, "team")]), [profile, isShareView]);
   const proofOff = (profile?.hiddenSections ?? []).includes(PARTNER_PROOF_SECTION);
 
   return (
@@ -90,6 +96,16 @@ export function DataPartnersPanel({ profile, evidence, use, liveProviders, isSha
       </div>
 
       <div className="px-5 md:px-6 py-4 space-y-3">
+        {conflicts.length > 0 && onReviewConflicts && (
+          <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs ${unreviewed > 0 ? "border border-amber-200 bg-amber-50 text-amber-900" : "bg-slate-50 text-slate-600"}`}>
+            <span className="flex items-start gap-1.5"><Scale className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              {unreviewed > 0
+                ? <span><b className="font-semibold">Unreviewed conflicts ({unreviewed}).</b> The research disagrees with this plan in {unreviewed === 1 ? "one place" : `${unreviewed} places`}. Clients do not see this.</span>
+                : <span>You reviewed {conflicts.length} conflict{conflicts.length === 1 ? "" : "s"} with this research. Clients do not see this.</span>}
+            </span>
+            <button type="button" onClick={onReviewConflicts} disabled={finding} className="shrink-0 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer disabled:cursor-default disabled:opacity-50">{unreviewed > 0 ? "Review" : "Change"}</button>
+          </div>
+        )}
         <PlanHighlights profile={profile} isShareView={isShareView} providers={providers} onGoTo={(section) => goTo(section)} onChange={onChangeHighlights} />
         {!isShareView && (finding || findError || onFind) && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -104,15 +120,18 @@ export function DataPartnersPanel({ profile, evidence, use, liveProviders, isSha
               : evidence.highlights.length === 0 ? <span>No figure stood out for this plan.</span> : null}
           </div>
         )}
-        {!isShareView && (evidence.proof?.length ?? 0) > 0 && (
+        {!isShareView && (callouts.length > 0 || (evidence.proof?.length ?? 0) > 0) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-emerald-50/60 px-3 py-2 text-xs text-slate-600">
-            <span>{proofText(placed)}</span>
-            <button type="button" onClick={() => onToggleHidden(PARTNER_PROOF_SECTION, !proofOff)} aria-pressed={proofOff} className={`inline-flex items-center gap-1 font-semibold cursor-pointer hover:underline ${proofOff ? "text-amber-800" : "text-slate-600"}`}>
-              {proofOff ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />} {proofOff ? "All proof is hidden from clients. Show it" : "Hide all proof from clients"}
-            </button>
-            {placed.length > 0 && (
+            <span>{calloutText(callouts)}</span>
+            {(evidence.proof?.length ?? 0) > 0 && <button type="button" onClick={() => onToggleHidden(PARTNER_PROOF_SECTION, !proofOff)} aria-pressed={proofOff} className={`inline-flex items-center gap-1 font-semibold cursor-pointer hover:underline ${proofOff ? "text-amber-800" : "text-slate-600"}`}>
+              {proofOff ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />} {proofOff ? "All proof and context is hidden from clients. Show it" : "Hide all proof and context from clients"}
+            </button>}
+            {callouts.length > 0 && (
               <span className="flex basis-full flex-wrap gap-x-3 gap-y-0.5">
-                {placed.map(([key, [p]]) => <button key={key} type="button" onClick={() => { onRevealProof?.(key); goToProof(key, p.place.target.section); }} className={`text-[11px] font-semibold hover:underline cursor-pointer ${p.changed ? "text-amber-800" : "text-indigo-700"}`}>{p.place.target.label}{p.changed ? " (check it)" : ""}</button>)}
+                {callouts.map(([key, { place, proofs }]) => {
+                  const changed = proofs.some((p) => p.changed);
+                  return <button key={key} type="button" onClick={() => { onRevealProof?.(key); goToProof(key, place.target.section); }} className={`text-[11px] font-semibold hover:underline cursor-pointer ${changed ? "text-amber-800" : "text-indigo-700"}`}>{place.target.label}{changed ? " (check it)" : ""}</button>;
+                })}
               </span>
             )}
           </div>
@@ -120,7 +139,7 @@ export function DataPartnersPanel({ profile, evidence, use, liveProviders, isSha
         <Sources evidence={evidence} providers={providers} />
       </div>
 
-      {use && !isShareView && <PlanFigures use={use} pinned={evidence.pinned ?? []} />}
+      {use && !isShareView && <PlanFigures use={use} evidence={evidence} />}
 
       {/* A budget move the data made is the one place partner data changed the plan, not just
           supported it, so the client sees what moved and the figure that moved it. */}
@@ -143,9 +162,12 @@ export function DataPartnersPanel({ profile, evidence, use, liveProviders, isSha
   );
 }
 
-function proofText(placed: Array<[string, PlacedProof[]]>): string {
-  const parts = placed.length;
-  return parts === 0 ? "The parts of the plan this proof was written for are gone." : `Proof is shown beside ${parts} part${parts === 1 ? "" : "s"} of this plan.`;
+function calloutText(callouts: Array<[string, Callouts]>): string {
+  const parts = callouts.length;
+  if (parts === 0) return "The parts of the plan this proof was written for are gone.";
+  const count = (is: (c: Callouts) => boolean, what: string) => { const n = callouts.filter(([, c]) => is(c)).length; return n ? [`${n} ${what}`] : []; };
+  const kinds = [...count((c) => c.based.length > 0, "based on it"), ...count((c) => c.proofs.some((p) => !p.proof.level), "supported by it"), ...count((c) => c.proofs.some((p) => p.proof.level), "with context")];
+  return `Partner research is called out in ${parts} part${parts === 1 ? "" : "s"} of this plan: ${kinds.join(", ")}.`;
 }
 
 /** To the proof itself, or to its section when that is folded. */
@@ -166,10 +188,14 @@ function goTo(section: string, at?: HTMLElement | null) {
  * The figures themselves, for planners: those the plan cites and where, and what it was given and did
  * not use, so they can add one or pin it.
  */
-function PlanFigures({ use, pinned }: { use: FigureUse; pinned: string[] }) {
+function PlanFigures({ use, evidence }: { use: FigureUse; evidence: PartnerEvidence }) {
+  const pinned = evidence.pinned ?? [];
+  const unmatched = evidence.unmatched ?? [];
+  const [showUnmatched, setShowUnmatched] = React.useState(false);
   const [open, setOpen] = React.useState(false);
   const [showUnused, setShowUnused] = React.useState(false);
-  if (use.cited.length === 0 && use.uncited.length === 0) return null;
+  if (use.cited.length === 0 && use.uncited.length === 0 && unmatched.length === 0) return null;
+  const helps = (id: string) => matchedTo(id, { matches: evidence.matches ?? [] });
   const source = (f: FigureUse["uncited"][number]) => [f.credit, f.period].filter(Boolean).join(", ");
   const toggle = "flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer";
   return (
@@ -210,8 +236,25 @@ function PlanFigures({ use, pinned }: { use: FigureUse; pinned: string[] }) {
             <>
               <p className="text-[10px] text-slate-400">Only your team sees these. A figure reworded or rounded heavily, or only in a hidden section, is listed here too.</p>
               <ul className="max-h-60 overflow-y-auto space-y-1">
-                {use.uncited.map((f) => <li key={f.id} className="text-xs leading-snug text-slate-600">{f.statement} <span className="text-[10px] text-slate-400">{source(f)}</span></li>)}
+                {use.uncited.map((f) => (
+                  <li key={f.id} className="text-xs leading-snug text-slate-600">
+                    {f.statement} <span className="text-[10px] text-slate-400">{source(f)}{helps(f.id) ? ` · could help ${helps(f.id)}` : ""}</span>
+                  </li>
+                ))}
               </ul>
+            </>
+          )}
+        </>
+      )}
+      {unmatched.length > 0 && (
+        <>
+          <button type="button" onClick={() => setShowUnmatched((v) => !v)} aria-expanded={showUnmatched} className={`${toggle} text-slate-500 hover:text-slate-800`}>
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showUnmatched ? "rotate-180" : ""}`} /> Not related to this plan ({unmatchedCount(unmatched)})
+          </button>
+          {showUnmatched && (
+            <>
+              <p className="text-[10px] text-slate-400">Only your team sees these. To use one, pin it under Update research.</p>
+              <UnmatchedList unmatched={unmatched} />
             </>
           )}
         </>

@@ -11,6 +11,7 @@
 // written after the plan is delivered so it can follow the planner's edits. Synthesis's draft
 // executiveSummary stays on the profile for the channel engine and for older plans.
 
+import { conflictNote } from "./partnerConflicts";
 import { EVIDENCE_RULES } from "../qa/evidenceRules";
 import { combinedPlan } from "../planning/planChannels";
 import { normalizePublisherHighlights, publisherHighlightsSchema } from "../planning/publisherHighlights";
@@ -89,7 +90,7 @@ export const AS_IS_PLAN_NOTE = `THE CLIENT'S OWN PLAN: this channel plan is the 
 
 /** Plan-specific rules for the narrative writer, or "" when the plan needs none. */
 export function planNarrativeNote(profile: any): string {
-  return profile?.channelStrategy?.budgetStrategyMode === "asIs" ? AS_IS_PLAN_NOTE : "";
+  return [profile?.channelStrategy?.budgetStrategyMode === "asIs" ? AS_IS_PLAN_NOTE : "", conflictNote(profile?.partnerEvidence?.conflicts)].filter(Boolean).join("\n\n");
 }
 
 /**

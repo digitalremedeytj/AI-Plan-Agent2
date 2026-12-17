@@ -185,6 +185,10 @@ import { cachedSourceSheets } from "./src/server/researchSource";
 import { withoutInternalResearch } from "./src/research/partnerShare";
 import { PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightFigures, mergePlanHighlights, normalizePlanHighlights, planHighlightsInput, planHighlightsSchema, rebuildHighlights, withoutHiddenRepeats, withPlanHighlights, type PartnerHighlight } from "./src/research/planHighlights";
 import { DRIVES_DESCRIPTION, PERSONA_SUMMARY_INSTRUCTION, applyPersonaSummaries, personaSummaryInput, personaSummarySchema } from "./src/research/personaSummary";
+import { cleanMatch, linesHelping, onlyMatched, type ResearchMatch } from "./src/research/partnerMatch";
+import { startingChoice, conflictChoiceOf, conflictNote, applyChartChoice, type PartnerConflict } from "./src/research/partnerConflicts";
+import { applyConflictTexts, chooseCharts, CONFLICT_TEXT_INSTRUCTION, conflictTextAsk, conflictTextSchema, findNumberConflicts, mergeNumberConflicts, mergeStoryConflicts, normalizeConflictText, normalizeStoryConflicts, readChoices, rebuildStoryConflicts, recordChoices, storyConflictSchema, STORY_CONFLICT_INSTRUCTION, textPaths, textsToCheck, type TextToCheck } from "./src/research/partnerConflictFind";
+import { MATCH_SYSTEM_INSTRUCTION, matchInput, matchSchema, normalizeMatch } from "./src/research/partnerMatchAsk";
 import { PROOF_INSTRUCTION, mergeProof, normalizeProof, proofInput, proofSchema, rebuildProof, withoutHiddenProof, type PartnerProof } from "./src/research/partnerProof";
 import { HIGHLIGHTS_SYSTEM_INSTRUCTION, highlightsInput, highlightsSchema, mergeHighlights, normalizeHighlights, viewHighlights } from "./src/research/partnerHighlights";
 import { CHARTS_SYSTEM_INSTRUCTION, chartsInput, chartsSchema, normalizeCharts, refreshCharts, verifyCharts, withChartFigures, type PartnerChart } from "./src/research/partnerCharts";
@@ -1423,7 +1427,7 @@ ${JSON.stringify({
   sources: audienceProfile?.sources?.slice?.(0, 15),
 }, null, 2)}
 
-${research.length > 0 ? `RESEARCH DOSSIERS (the evidence your rationale may cite):\n${researchForPrompt(research.map((d) => (d.label === PARTNER_DOSSIER_LABEL ? { ...d, text: condensePartnerDossier(d.text, researchChars) } : d)), researchChars)}\n\n` : ""}${history ? `${history}\n\n` : ""}ALLOWED PRODUCT CANDIDATES:
+${research.length > 0 ? `RESEARCH DOSSIERS (the evidence your rationale may cite):\n${researchForPrompt(research.map((d) => (d.label === PARTNER_DOSSIER_LABEL ? { ...d, text: condensePartnerDossier(d.text, researchChars, ["channels", "geo"]) } : d)), researchChars)}\n\n` : ""}${history ? `${history}\n\n` : ""}ALLOWED PRODUCT CANDIDATES:
 ${JSON.stringify(candidates, null, 2)}
 
 Return one signal object per allowed candidate and no other products.`;
@@ -4568,6 +4572,36 @@ const PLAN_HIGHLIGHT_ATTEMPTS: Array<{ thinkingLevel: "medium" | "low"; timeoutM
   { thinkingLevel: "low", timeoutMs: 60000 },
 ];
 
+// Beside the web research in a run, which takes about a minute, so it has that long for nothing. Low,
+// because at medium 150-170 figures took 60s and more than 75s, for the same choices low made in about 20s.
+const MATCH_ATTEMPTS: Array<{ thinkingLevel: "low"; timeoutMs: number }> = [
+  { thinkingLevel: "low", timeoutMs: 50000 },
+  { thinkingLevel: "low", timeoutMs: 40000 },
+];
+/** How much longer a run waits for it once the web research is in. */
+const MATCH_WAIT_MS = 15000;
+
+/**
+ * Which parts of a plan the chosen research can help. Null means word matching is used instead, when
+ * there is nothing to ask about or the answer is unusable.
+ */
+async function matchResearch(datasets: ResearchDataset[], about: { planAdvertiser: string; campaign: string; brief: PartnerBrief; providers: PartnerProvider[] }): Promise<ResearchMatch | null> {
+  const ask = matchInput(datasets, about);
+  if (!ask) return null;
+  const startedAt = Date.now();
+  const { data, thinkingLevel } = await generateStructuredJsonWithFallback(getAiClient(), { systemInstruction: MATCH_SYSTEM_INSTRUCTION, input: ask.input, schema: matchSchema }, MATCH_ATTEMPTS);
+  const match = normalizeMatch(data, ask, datasets, about.planAdvertiser, about.providers);
+  console.log(`[PARTNER MATCH] ${match ? `${match.matches.length} of ${ask.rows.size} findings matched` : "unusable answer"} at ${thinkingLevel} thinking in ${((Date.now() - startedAt) / 1000).toFixed(1)}s.`);
+  return match;
+}
+
+/** The brief as the matching step reads it. */
+const matchCampaign = (advertiser: string, brief: PartnerBrief, briefBlock: string) =>
+  [`Advertiser: ${advertiser || "not named"}`, `Markets: ${brief.geography || "National"}`, briefBlock || brief.text.slice(0, 3000)].join("\n");
+
+const NO_MATCH_MESSAGE = "None of the chosen partner research relates to this brief, so it was not used. To use a figure anyway, pin it.";
+const MATCH_FALLBACK_MESSAGE = "Partner figures could not be matched to this plan, so they were chosen by the words they share with the brief. Some may not be relevant. Update research tries again.";
+
 async function loadPartnerDatasets(storage: StorageAdapter, rawIds: unknown): Promise<ResearchDataset[]> {
   const ids = [...new Set((Array.isArray(rawIds) ? rawIds : []).filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 20);
   const datasets = await Promise.all(ids.map((id) => storage.getResearchDataset(id)));
@@ -4616,7 +4650,7 @@ async function buildPartnerCharts(datasets: ResearchDataset[], planAdvertiser: s
  * up its decisions. One call, so the two agree. Reads the profile it
  * is given, so a preview passes the text the planner is about to accept.
  */
-async function findPlanHighlights(profile: any, about: { advertiser: string; briefBlock: string; campaignLine: string; campaignFocus?: string }, datasets: ResearchDataset[], providers: PartnerProvider[]): Promise<{ highlights: PartnerHighlight[]; proof: PartnerProof[] }> {
+async function findPlanHighlights(profile: any, about: { advertiser: string; briefBlock: string; campaignLine: string; campaignFocus?: string }, datasets: ResearchDataset[], providers: PartnerProvider[]): Promise<{ highlights: PartnerHighlight[]; proof: PartnerProof[]; conflicts: PartnerConflict[] }> {
   // The page shows top domains on every plan but a CTV-first one, and publishers on every plan but a
   // display one. A figure beside something the page leaves out would be sent to a client unseen.
   const noDomains = about.campaignFocus === "CTV-first digital media plan";
@@ -4628,12 +4662,12 @@ async function findPlanHighlights(profile: any, about: { advertiser: string; bri
     places,
     plan: [about.briefBlock, about.campaignLine, describeChannelPlan(profile)].filter(Boolean).join("\n\n"),
   });
-  if (!ask) return { highlights: [], proof: [] };
+  if (!ask) return { highlights: [], proof: [], conflicts: [] };
   const startedAt = Date.now();
   const { data } = await generateStructuredJsonWithFallback(getAiClient(), {
-    systemInstruction: `${PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION}\n\n${PROOF_INSTRUCTION}`,
+    systemInstruction: `${PLAN_HIGHLIGHTS_SYSTEM_INSTRUCTION}\n\n${PROOF_INSTRUCTION}\n\n${STORY_CONFLICT_INSTRUCTION}`,
     input: ask.input,
-    schema: { ...planHighlightsSchema, properties: { ...planHighlightsSchema.properties, proof: proofSchema }, required: [...planHighlightsSchema.required, "proof"] },
+    schema: { ...planHighlightsSchema, properties: { ...planHighlightsSchema.properties, proof: proofSchema, conflicts: storyConflictSchema }, required: [...planHighlightsSchema.required, "proof", "conflicts"] },
   }, PLAN_HIGHLIGHT_ATTEMPTS);
   const reworded: string[] = [];
   const context = {
@@ -4649,7 +4683,9 @@ async function findPlanHighlights(profile: any, about: { advertiser: string; bri
   const proposed = Array.isArray((data as any)?.highlights) ? (data as any).highlights.length : 0;
   console.log(`[PLAN HIGHLIGHTS] ${found.length} of ${proposed} proposed kept from ${ask.figures.size} figures${reworded.length ? `, words dropped: ${reworded.join("; ")}` : ""}, in ${((Date.now() - startedAt) / 1000).toFixed(1)}s.`);
   console.log(`[PROOF] ${proof.length} of ${Array.isArray((data as any)?.proof) ? (data as any).proof.length : 0} proposed kept for ${ask.places.size} places${dropped.length ? `, dropped: ${dropped.join("; ")}` : ""}.`);
-  return { highlights: found, proof };
+  const conflicts = normalizeStoryConflicts(data, ask, profile, datasets, context);
+  if (conflicts.length) console.log(`[CONFLICTS] ${conflicts.length} figure(s) argue against ${conflicts.map((c) => c.target.label).join(", ")}.`);
+  return { highlights: found, proof, conflicts };
 }
 
 // Finds a saved plan's highlights and proof. Sent by the browser once a new plan is delivered and saved, so it
@@ -4674,9 +4710,9 @@ app.post("/api/plans/:id/partner-highlights", async (req, res) => {
     }
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, evidence.datasets.map((d) => d.id)), currentPartnerProviders()]);
-    const { highlights, proof } = await findPlanHighlights(profile, { advertiser, briefBlock: inputs.briefBlock, campaignLine: inputs.campaignLine, campaignFocus: (plan.payload as any)?.campaignFocus }, datasets, providers);
+    const { highlights, proof, conflicts } = await findPlanHighlights(profile, { advertiser, briefBlock: inputs.briefBlock, campaignLine: inputs.campaignLine, campaignFocus: (plan.payload as any)?.campaignFocus }, datasets, providers);
     res.locals.usage = { advertiserName: advertiser, count: highlights.length + proof.length };
-    res.json({ highlights, proof, figures: highlightFigures([...highlights, ...proof], evidence, datasets, advertiser, providers) });
+    res.json({ highlights, proof, conflicts, figures: highlightFigures([...highlights, ...proof], evidence, datasets, advertiser, providers) });
   } catch (err: any) {
     console.error("[PLAN HIGHLIGHTS] Failed:", err?.message || err);
     respondToStorageError(res, err, "find the research highlights for this plan");
@@ -4720,12 +4756,26 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     }
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan), pinned: normalizePins(req.body?.pinned) });
-    if (!partner) {
+    if (!datasets.some((d) => d.facts.some((f) => f.status === "approved"))) {
       res.status(422).json({ error: "None of the chosen research has approved figures yet. Approve its figures in the research library first.", code: "NO_APPROVED_FACTS" });
       return;
     }
     const { profile, inputs } = auditInputsFromPlan(plan);
+    const brief = partnerBriefFromPlan(plan);
+    const pinned = normalizePins(req.body?.pinned);
+    const match = await matchResearch(datasets, { planAdvertiser: advertiser, campaign: matchCampaign(advertiser, brief, inputs.briefBlock), brief, providers }).catch((err: any) => {
+      console.warn(`[PARTNER MATCH] Failed; choosing figures by word matching (${err?.message || err}).`);
+      return null;
+    });
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief, pinned, match });
+    if (!partner) {
+      res.status(422).json({ error: NO_MATCH_MESSAGE, code: "NO_RELEVANT_FACTS" });
+      return;
+    }
+    // Only noted here: a finished plan's chart is not changed until someone has chosen. The writer is told
+    // which figures not to state beside it.
+    partner.evidence.conflicts = mergeNumberConflicts(profile.partnerEvidence?.conflicts, findNumberConflicts(profile, datasets, match, profile.geoTargeting, { planAdvertiser: advertiser, providers }), datasets);
+    const relevant = onlyMatched(datasets, match, pinned);
     const research = [...inputs.research.filter((d) => d.label !== PARTNER_DOSSIER_LABEL), { ...partner.dossier, failed: false }];
 
     const narrativeTask = (async () => {
@@ -4744,7 +4794,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
             ledger: ledgerFor(profile, { ...inputs, research }),
             research: `${partnerRulesFor(partner.evidence)}\n\n${researchForPrompt(research)}`,
             draft: currentNarrative(profile),
-            planNote: planNarrativeNote(profile),
+            planNote: planNarrativeNote({ ...profile, partnerEvidence: partner.evidence }),
           }),
           schema: narrativeSchema,
         },
@@ -4757,7 +4807,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
     const { channels, addable } = allocationChannelsOf(profile);
     const allocationTask = (async () => {
       if (channels.length < 2) return [];
-      const refs = factRefs(datasets, providers, undefined, undefined, partnerBriefFromPlan(plan), advertiser);
+      const refs = factRefs(relevant, providers, undefined, undefined, brief, advertiser);
       const { data } = await generateStructuredJsonWithFallback(
         getAiClient(),
         { systemInstruction: ALLOCATION_SYSTEM_INSTRUCTION, input: allocationInput({ campaign: inputs.campaignLine, channels, addable, refs, planAdvertiser: advertiser }), schema: allocationSchema },
@@ -4782,7 +4832,7 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       return findPlanHighlights(proposed, { advertiser, briefBlock: inputs.briefBlock, campaignLine: inputs.campaignLine, campaignFocus: (plan.payload as any)?.campaignFocus }, datasets, providers);
     });
 
-    const [narrative, proposals, competitive, charts, highlights] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets, advertiser, providers), buildPartnerCharts(datasets, advertiser, providers, partnerBriefFromPlan(plan)), highlightsTask]);
+    const [narrative, proposals, competitive, charts, highlights] = await Promise.allSettled([narrativeTask, allocationTask, buildCompetitiveLandscape(datasets.filter((d) => relevant.some((r) => r.id === d.id)), advertiser, providers), buildPartnerCharts(relevant, advertiser, providers, brief), highlightsTask]);
     const failure = (r: PromiseSettledResult<unknown>) => (r.status === "rejected" ? (r.reason?.message || String(r.reason)) : null);
     if (narrative.status === "rejected") console.error("[PARTNER RESEARCH] Narrative rewrite failed:", narrative.reason);
     if (proposals.status === "rejected") console.error("[PARTNER RESEARCH] Budget proposals failed:", proposals.reason);
@@ -4796,12 +4846,14 @@ app.post("/api/plans/:id/partner-research/preview", async (req, res) => {
       evidence: partner.evidence,
       leftOut: partner.leftOut,
       droppedPins: partner.droppedPins,
+      matchNotice: match ? null : MATCH_FALLBACK_MESSAGE,
       narrative: narrative.status === "fulfilled" ? narrative.value : [],
       proposals: proposals.status === "fulfilled" ? proposals.value : [],
       competitive: competitive.status === "fulfilled" ? competitive.value : null,
       charts: charts.status === "fulfilled" ? charts.value : [],
       highlights: highlights.status === "fulfilled" ? highlights.value.highlights : [],
       proof: highlights.status === "fulfilled" ? highlights.value.proof : [],
+      conflicts: highlights.status === "fulfilled" ? highlights.value.conflicts : [],
       errors: { highlights: failure(highlights), narrative: failure(narrative), proposals: failure(proposals), competitive: failure(competitive), charts: failure(charts) },
     });
   } catch (err: any) {
@@ -4831,8 +4883,9 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     res.locals.usage = { advertiserName: plan.advertiserName };
     const advertiser = plan.advertiserName || "";
     const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, req.body?.datasetIds), currentPartnerProviders()]);
-    // Rebuilt from the facts as they stand now, not taken from the browser.
-    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan), pinned: normalizePins(req.body?.pinned) });
+    // Rebuilt from the facts as they stand now, not taken from the browser. Which figures matched is:
+    // asking again could choose others than the ones the planner reviewed.
+    const partner = buildPartnerDossier(datasets, { advertiserName: advertiser, providers, brief: partnerBriefFromPlan(plan), pinned: normalizePins(req.body?.pinned), match: cleanMatch(req.body?.match, datasets) });
     if (!partner) {
       res.status(422).json({ error: "None of the chosen research has approved figures any more.", code: "NO_APPROVED_FACTS" });
       return;
@@ -4844,6 +4897,10 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
       return;
     }
     const { applied, stale } = applyNarrativeChanges(profile, req.body?.narrative);
+    const conflictsBefore: PartnerConflict[] = profile.partnerEvidence?.conflicts ?? [];
+    const numberConflicts = mergeNumberConflicts(conflictsBefore, findNumberConflicts(profile, datasets, cleanMatch(req.body?.match, datasets), profile.geoTargeting, { planAdvertiser: advertiser, providers }), datasets);
+    // A chart holding figures this plan no longer uses goes back to what it was.
+    for (const c of conflictsBefore) if (c.kind === "number" && c.choice === "partner" && !numberConflicts.some((n) => n.id === c.id && n.choice === "partner")) applyChartChoice(profile, c, false);
     const competitive = verifyCompetitive(req.body?.competitive, datasets.find((d) => d.id === req.body?.competitive?.datasetId), advertiser, providers);
     // Charts the planner kept replace the plan's own. With none kept, the plan keeps the ones it has
     // (a planner may have retitled them), unless their research is no longer used.
@@ -4862,6 +4919,10 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     const chosenProof = rebuildProof(req.body?.proof, used, highlightContext);
     const proof = chosenProof.length > 0 ? mergeProof(withoutHiddenProof(ownProof, chosenProof), chosenProof) : ownProof;
     if (highlights.length + proof.length > 0) partner.evidence = withPlanHighlights(partner.evidence, highlights, highlightFigures([...highlights, ...proof], partner.evidence, datasets, advertiser, providers), proof);
+    const usedFigures = new Set(used.flatMap((d) => d.facts.map((f) => f.id)));
+    const storyBefore = conflictsBefore.filter((c) => c.kind === "story" && c.factIds.every((id) => usedFigures.has(id)));
+    const conflicts = mergeStoryConflicts([...numberConflicts, ...storyBefore], rebuildStoryConflicts(req.body?.conflicts, profile, used, { planAdvertiser: advertiser, providers }));
+    if (conflicts.length > 0) partner.evidence.conflicts = conflicts;
     attachPartnerResearch(profile, partner, { competitive, snapshotMaxChars: RESEARCH_SNAPSHOT_MAX_CHARS });
 
     // Budget moves: every kept proposal's operations are solved together, and if any part no
@@ -4903,6 +4964,114 @@ app.post("/api/plans/:id/partner-research/apply", async (req, res) => {
     res.json({ success: true, plan: updated, applied, stale, budgetChanges, missedPins: (figureUse(finalPayload.profile)?.missedPins ?? []).map((f) => f.statement) });
   } catch (err: any) {
     respondToStorageError(res, err, "add the partner research to this plan");
+  }
+});
+
+// A planner's choices on where the research and the plan disagree. Preview returns the charts and text the
+// choices would give and saves nothing; apply saves them, after a checkpoint.
+async function planForConflicts(req: express.Request, res: express.Response) {
+  const expectedRevision = Number(req.body?.expectedRevision);
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
+    res.status(428).json({ error: "The plan's current revision is required.", code: "REVISION_REQUIRED" });
+    return null;
+  }
+  const storage = await getStorage();
+  const plan = await storage.getPlan(req.params.id);
+  if (!plan || plan.archived) {
+    res.status(404).json({ error: `Plan '${req.params.id}' was not found.`, code: "NOT_FOUND" });
+    return null;
+  }
+  if (plan.revision !== expectedRevision) {
+    res.status(409).json({ error: "This plan changed since you opened it. Reload it and try again.", code: "REVISION_CONFLICT", currentRevision: plan.revision });
+    return null;
+  }
+  const payload = JSON.parse(JSON.stringify(plan.payload)) as any;
+  const choices = readChoices(payload.profile, req.body?.choices);
+  if (choices.length === 0) {
+    res.status(422).json({ error: "There is nothing to change: the conflicts are no longer on this plan.", code: "NO_CONFLICTS" });
+    return null;
+  }
+  const result = chooseCharts(payload.profile, choices);
+  if (result.blocked) {
+    res.status(422).json({ error: `The ${result.blocked} chart has changed, so the partner's figure no longer fits it. Choose another option.`, code: "CHART_CHANGED" });
+    return null;
+  }
+  return { storage, plan, payload, expectedRevision, ...result };
+}
+
+app.post("/api/plans/:id/partner-conflicts/preview", async (req, res) => {
+  req.socket.setTimeout(0);
+  holdOpenForLongRequest(req, res);
+  try {
+    const found = await planForConflicts(req, res);
+    if (!found) return;
+    const { plan, payload, restore, write } = found;
+    applyConflictTexts(payload.profile, restore);
+    const ask = conflictTextAsk((plan.payload as any).profile, payload.profile, write);
+    let texts = restore;
+    let check: TextToCheck[] = [];
+    if (ask) {
+      const { inputs } = auditInputsFromPlan(plan);
+      const startedAt = Date.now();
+      const { data } = await generateStructuredJsonWithFallback(getAiClient(), {
+        systemInstruction: CONFLICT_TEXT_INSTRUCTION,
+        input: [inputs.briefBlock, inputs.campaignLine, describePersonas(payload.profile), describeChannelPlan(payload.profile), ask.input].filter(Boolean).join("\n\n"),
+        schema: conflictTextSchema,
+      }, PARTNER_SIDE_ATTEMPTS);
+      const dropped: string[] = [];
+      const written = normalizeConflictText(data, ask, payload.profile, (reason) => dropped.push(reason));
+      console.log(`[CONFLICTS] ${written.length} of ${ask.fields.size} field(s) rewritten for plan ${plan.id} in ${((Date.now() - startedAt) / 1000).toFixed(1)}s${dropped.length ? `, dropped: ${dropped.join("; ")}` : ""}.`);
+      // A field put back for one choice and rewritten for another changes once, from what is saved now.
+      texts = [...restore.filter((r) => !written.some((w) => w.path === r.path)), ...written.map((w) => ({ ...w, before: restore.find((r) => r.path === w.path)?.before ?? w.before }))];
+      applyConflictTexts(payload.profile, written);
+      check = textsToCheck(payload.profile, ask).filter((c) => !written.some((w) => w.path === c.path));
+      // "Adjust the message" that changed nothing would be recorded as done.
+      const unchanged = write.filter((w) => w.conflict.kind === "story" && !textPaths(payload.profile, w.place).some((path) => written.some((t) => t.path === path)));
+      if (unchanged.length > 0) {
+        res.status(502).json({ error: `The text for ${unchanged.map((u) => u.title).join(" and ")} could not be rewritten. Try again, or keep it as it is.`, code: "NOT_REWRITTEN" });
+        return;
+      }
+    }
+    res.json({ success: true, revision: plan.revision, texts, check });
+  } catch (err: any) {
+    console.error("[CONFLICTS] Preview failed:", err?.message || err);
+    respondToStorageError(res, err, "prepare the text for these choices");
+  }
+});
+
+app.post("/api/plans/:id/partner-conflicts/apply", async (req, res) => {
+  logUsageOnFinish(req, res, "partner_conflicts", { planId: req.params.id });
+  try {
+    const found = await planForConflicts(req, res);
+    if (!found) return;
+    const { storage, plan, payload, picks, write, expectedRevision } = found;
+    const { profile } = payload;
+    const { applied, stale, refused } = applyConflictTexts(profile, req.body?.texts);
+    if (refused.length > 0) {
+      res.status(422).json({ error: "Some of the text mentions that figures disagree, or is empty or too long. The client reads it, so please reword it.", paths: refused, code: "TEXT_REFUSED" });
+      return;
+    }
+    const without = write.filter((w) => w.conflict.kind === "story" && !textPaths(profile, w.place).some((path) => applied.some((t) => t.path === path)));
+    if (stale.length > 0 || without.length > 0) {
+      res.status(409).json({ error: "The text changed while this was being prepared. Prepare it again.", code: "TEXT_STALE", paths: stale });
+      return;
+    }
+    const advertiser = plan.advertiserName || "";
+    const [datasets, { providers }] = await Promise.all([loadPartnerDatasets(storage, (profile.partnerEvidence?.datasets ?? []).map((d: any) => d.id)), currentPartnerProviders()]);
+    const paths = new Map(picks.map((pick) => [pick.conflict.id, pick.conflict.kind === "story" ? textPaths(profile, pick.place)
+      : write.some((w) => w.conflict.id === pick.conflict.id) ? applied.map((t) => t.path) : (pick.conflict.texts ?? []).map((t) => t.path)]));
+    const story = new Set(picks.filter((p) => p.conflict.kind === "story").flatMap((p) => paths.get(p.conflict.id)!));
+    recordChoices(profile, picks, applied, (pick) => (pick.conflict.kind === "story" ? paths.get(pick.conflict.id)! : paths.get(pick.conflict.id)!.filter((p) => !story.has(p))), datasets, { planAdvertiser: advertiser, providers }, actorName(req), new Date().toISOString());
+    await checkpointBeforeWrite(storage, plan.id, "partner_conflicts", actorName(req), { existing: plan });
+    const updated = await storage.updatePlan(plan.id, {
+      ...planPayloadFromBody({ title: plan.title, advertiserName: plan.advertiserName, settingsRevision: plan.settingsRevision, payload }),
+      actor: actorName(req),
+    }, expectedRevision);
+    res.locals.usage = { advertiserName: advertiser, count: picks.length, detail: [...new Set(picks.map((p) => p.choice))].join(",") };
+    console.log(`[CONFLICTS] Plan ${plan.id}: ${picks.map((p) => `${p.title} -> ${p.choice}`).join("; ")}; ${applied.length} field(s) rewritten; r${expectedRevision} -> r${updated.revision}.`);
+    res.json({ success: true, plan: updated });
+  } catch (err: any) {
+    respondToStorageError(res, err, "save these choices");
   }
 });
 
@@ -5188,7 +5357,7 @@ function withoutHiddenClientSections<T extends { payload: any }>(plan: T): T {
   const nextProfile: Record<string, any> = withoutInternalResearch({ ...profile, ...(recap ? { campaignRecap: recap } : {}), ...(personas ? { personas } : {}), ...(executiveBrief ? { executiveBrief } : {}) });
   for (const [, key] of drop) delete nextProfile[key];
   // The brief's vertical and tags are how research is filed here; a client is not shown them.
-  const { verticals, verticalsSource, briefTags, ...payload } = plan.payload;
+  const { verticals, verticalsSource, briefTags, researchMarketsKept, ...payload } = plan.payload;
   return { ...plan, payload: { ...payload, profile: nextProfile } };
 }
 
@@ -5215,7 +5384,7 @@ app.get("/api/share/plan", async (req, res) => {
     logUsage(req, "share_view", { planId: plan.id, advertiserName: plan.advertiserName, detail: staff ? "staff_preview" : "client", ...(staff ? { actor: staff } : {}) });
     // The link cannot read settings itself (no session), and the plan's pinned revision holds the
     // show/hide switches as they were when it was made, not as the admin has them now.
-    const displaySettings = displaySettingsOf((await storage.getCurrentSettings()).settings);
+    const { askResearchMarkets: _internal, ...displaySettings } = displaySettingsOf((await storage.getCurrentSettings()).settings);
     // The link cannot read the partner list itself either; logos uploaded since the plan was made should show.
     const partnerProviders = plan.payload?.profile && (plan.payload.profile as any).partnerEvidence
       ? (await currentPartnerProviders()).providers.map(({ id, name, logoUrl, color }) => ({ id, name, logoUrl, color }))
@@ -6661,6 +6830,26 @@ INSTRUCTIONS:
     const targetDescLabel = cleanAudienceDesc ? `"${cleanAudienceDesc.slice(0, 40)}..."` : (cleanUrl ? `brand users at ${cleanUrl}` : "target audience");
     const targetFocusLabel = campaignFocus ? `for ${campaignFocus}` : "";
 
+    // Partner research is read now and matched to the plan's sections beside the web research, so the
+    // match costs the run no time unless it is slower than the searches. A retried channel plan
+    // carries the first attempt's match, since the plan was already written from those figures.
+    const partnerAbout = partnerBrief({ advertiser: cleanAdvertiserName, campaignFocus, audienceDescription: cleanAudienceDesc, additionalContext: cleanAdditionalContext, targetPersonas: cleanTargetPersonas, geography: promptGeography, briefOfRecord });
+    const partnerLibrary = researchDatasetIds.length === 0 ? null : (async () => {
+      const storage = await getStorage();
+      const [datasets, { providers }] = await Promise.all([
+        Promise.all(researchDatasetIds.map((id) => storage.getResearchDataset(id))),
+        currentPartnerProviders(),
+      ]);
+      return { found: datasets.filter((d): d is ResearchDataset => Boolean(d && !d.archived)), providers };
+    })();
+    const partnerMatch: Promise<ResearchMatch | null> = partnerLibrary === null ? Promise.resolve(null)
+      : partnerLibrary.then(({ found, providers }) => cleanMatch((resume?.profile as any)?.partnerMatch, found)
+        ?? matchResearch(found, { planAdvertiser: cleanAdvertiserName, campaign: matchCampaign(cleanAdvertiserName, partnerAbout, briefBlock), brief: partnerAbout, providers }))
+        .catch((err: any) => {
+          console.warn(`[PARTNER MATCH] Failed; choosing figures by word matching (${err?.message || err}).`);
+          return null;
+        });
+
     // Execute research queries in parallel to stream progress instantly
     const [demoResult, webResult, deviceResult, temporalResult] = resume ? resume.research : await Promise.all([
       handleResearchStep(promptDemographics, "Demographics", `Querying Census, Pew & GWI data for ${targetDescLabel} demographic cohorts in ${geography}...`),
@@ -6774,34 +6963,31 @@ INSTRUCTIONS:
       }
     }
 
-    // Partner research: the approved facts of the ticked datasets, as a fifth dossier. Read here,
-    // not extracted: extraction happened at upload, so this costs no model call.
+    // Partner research: the approved facts of the ticked datasets that help this plan, as a fifth
+    // dossier. Extraction happened at upload and matching ran beside the web research.
     let partner: ReturnType<typeof buildPartnerDossier> = null;
     // The competitive landscape is drawn alongside the research and synthesis, so it adds no time to
     // the run unless it is still going at the end; it is then skipped rather than waited on.
     let competitivePromise: Promise<CompetitiveLandscape | null> = Promise.resolve(null);
     let partnerChartsPromise: Promise<PartnerChart[]> = Promise.resolve([]);
     let partnerDatasets: ResearchDataset[] = [];
-    if (researchDatasetIds.length > 0) {
+    let researchMatch: ResearchMatch | null = null;
+    if (partnerLibrary) {
       try {
-        const storage = await getStorage();
-        const [datasets, { providers }] = await Promise.all([
-          Promise.all(researchDatasetIds.map((id) => storage.getResearchDataset(id))),
-          currentPartnerProviders(),
-        ]);
-        const found = datasets.filter((d): d is ResearchDataset => Boolean(d && !d.archived));
-        const aboutPlan = partnerBrief({ advertiser: cleanAdvertiserName, campaignFocus, audienceDescription: cleanAudienceDesc, additionalContext: cleanAdditionalContext, targetPersonas: cleanTargetPersonas, geography: promptGeography, briefOfRecord });
+        const { found, providers } = await partnerLibrary;
+        researchMatch = await withTimeout(partnerMatch, MATCH_WAIT_MS, null);
         partner = buildPartnerDossier(found, {
           advertiserName: cleanAdvertiserName,
           providers,
-          brief: aboutPlan,
+          brief: partnerAbout,
           pinned: pinnedFigureIds,
+          match: researchMatch,
         });
         if (partner) {
           sendEvent("status", { message: `Reading ${partner.evidence.factCount} verified figures from partner research: ${[...new Set(partner.evidence.datasets.map((d) => d.providerLabel))].join(", ")}.` });
           const usedIds = new Set(partner.evidence.datasets.map((d) => d.id));
           partnerDatasets = found.filter((d) => usedIds.has(d.id));
-          partnerChartsPromise = buildPartnerCharts(partnerDatasets, cleanAdvertiserName, providers, aboutPlan).catch((err) => {
+          partnerChartsPromise = buildPartnerCharts(onlyMatched(partnerDatasets, researchMatch, pinnedFigureIds), cleanAdvertiserName, providers, partnerAbout).catch((err) => {
             console.error("[GENERATE] Partner charts failed:", err?.message || err);
             return [];
           });
@@ -6810,8 +6996,11 @@ INSTRUCTIONS:
             return null;
           });
         }
+        const approvedCount = found.reduce((sum, d) => sum + d.facts.filter((f) => f.status === "approved").length, 0);
+        if (approvedCount > 0 && !researchMatch) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: MATCH_FALLBACK_MESSAGE });
+        if (approvedCount > 0 && researchMatch && !partner) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: NO_MATCH_MESSAGE });
         // Credited by partner, not by the upload's title, which may name another client.
-        if (partner?.leftOut.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `More partner figures were approved than a plan can hold, so the ones closest to the brief were used: ${describeLeftOut(partner.leftOut)}. To see which were left out, open Update Partner Research and prepare the changes; to make room, choose fewer datasets or reject figures this plan does not need.` });
+        if (partner?.leftOut.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${researchMatch ? "More partner figures relate to this plan than it can hold" : "More partner figures were approved than a plan can hold"}, so the ones closest to the brief were used: ${describeLeftOut(partner.leftOut)}. To see which were left out, open Update Partner Research and prepare the changes; to make room, choose fewer datasets or reject figures this plan does not need.` });
         const droppedPins = partner ? partner.droppedPins : pinnedFigureIds.length;
         if (droppedPins > 0) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${droppedPins} pinned figure${droppedPins === 1 ? " was" : "s were"} not used: ${droppedPins === 1 ? "it is" : "they are"} no longer approved, or ${droppedPins === 1 ? "its" : "their"} research is not chosen for this plan.` });
         if (found.length < researchDatasetIds.length) pushAlert(generationAlerts, { section: "partnerData", severity: "flagged", message: `${researchDatasetIds.length - found.length} chosen partner research upload(s) could not be found and were left out.` });
@@ -7008,7 +7197,8 @@ Return ONLY the formatted JSON matching the schema. No markdown wrapping except 
     // A retry starts from the plan as it stood when the channel plan failed.
     let originalData: any;
     if (resume) {
-      originalData = resume.profile;
+      const { partnerMatch: _carried, ...resumed } = resume.profile as any;
+      originalData = resumed;
     } else {
       sendEvent("status", { message: "Synthesizing research dossiers and mapping audience indices..." });
       console.log("Launching final Synthesis Call to build the comprehensive profile JSON...");
@@ -7155,7 +7345,7 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
         console.error("Error generating media recommendation plan:", channelErr);
         sendEvent("status", { message: `• [FAILED] The channel plan could not be built: ${detail}` });
         const checkpoint = buildRunCheckpoint({
-          profile: originalData,
+          profile: researchMatch ? { ...originalData, partnerMatch: researchMatch } : originalData,
           research: researchResults,
           groundingSources: deduplicatedSources,
           briefOfRecord,
@@ -7195,10 +7385,11 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
         const dossier = researchResults.find((result) => result.label === label);
         return dossier && !dossier.failed ? dossier.text.slice(0, 4000) : "(not available)";
       };
+      const partnerLines = partner ? linesHelping(partner.dossier.text, ["demographics", "temporal"]).slice(0, 4000) : "";
       try {
         const skews: any = await generateStructuredJson(ai, {
           systemInstruction: "You estimate how a target audience differs from the U.S. national population. For each bracket or time period you give an index: 100 = same as the national baseline, 150 = 1.5x as likely, 60 = 0.6x. Base every skew on the research and on well-established facts about this kind of audience; where there is no reason to differ, use 100 and say so. Do not flatten differences that the research supports, and do not invent sharp skews it does not. Use the exact labels given.",
-          input: `AUDIENCE: ${audienceLine}\nGEOGRAPHY: ${promptGeography}\nCAMPAIGN FOCUS: ${campaignFocus}\n\nNATIONAL BASELINES TO ADJUST:\n${describeBaselines(baselineIds)}\n\nFor day-of-week and hour-of-day, skew each period for this audience's own routine (work schedule, life stage, when they stream or browse) - the baseline is national TV viewing.\n\nRESEARCH - DEMOGRAPHICS:\n${dossierExcerpt("Demographics")}\n\nRESEARCH - TEMPORAL & PURCHASE:\n${dossierExcerpt("Temporal & Purchase")}\n\nReturn one index per label for each chart listed.`,
+          input: `AUDIENCE: ${audienceLine}\nGEOGRAPHY: ${promptGeography}\nCAMPAIGN FOCUS: ${campaignFocus}\n\nNATIONAL BASELINES TO ADJUST:\n${describeBaselines(baselineIds)}\n\nFor day-of-week and hour-of-day, skew each period for this audience's own routine (work schedule, life stage, when they stream or browse) - the baseline is national TV viewing.\n\nRESEARCH - DEMOGRAPHICS:\n${dossierExcerpt("Demographics")}\n\nRESEARCH - TEMPORAL & PURCHASE:\n${dossierExcerpt("Temporal & Purchase")}${partnerLines ? `\n\nLICENSED PARTNER RESEARCH (checked by a person, so prefer it to the searches above. Each line says who and where was measured: let it shift a bracket only as far as those people and places resemble this audience):\n${partnerLines}` : ""}\n\nReturn one index per label for each chart listed.`,
           schema: audienceSkewSchema(baselineIds),
           // Low: at medium this call hit its 45s budget in a live run; it is a small, structured
           // judgement per bracket, and the revision calls at low returned in 2-4s.
@@ -7278,6 +7469,24 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
       integrityCorrections.push(...sanity.corrections);
     };
     enforceResearchIntegrity(originalData);
+
+    // Where a partner measured what a chart shows and got a different answer. Done before anything is
+    // written, so the text matches the chart that ships. The planner reviews it once the plan is open.
+    if (partner && researchMatch) {
+      try {
+        const { providers } = await partnerLibrary!;
+        const setting = conflictChoiceOf(planningSettings?.partnerConflictChoice);
+        partner.evidence.conflicts = findNumberConflicts(originalData, partnerDatasets, researchMatch, geoSnapshot, { planAdvertiser: cleanAdvertiserName, providers }).map((c) => {
+          const wanted = startingChoice(c.chart, setting);
+          const used = wanted === "partner" ? applyChartChoice(originalData, c, true) : null;
+          return used ? { ...used, choice: "partner" as const } : { ...c, choice: wanted === "leave_out" ? wanted : "context" as const };
+        });
+        for (const c of partner.evidence.conflicts) console.log(`[CONFLICTS] ${c.id}: ${c.factIds.length} value(s) differ from ${c.credit}; ${c.choice}.`);
+      } catch (err: any) {
+        console.warn(`[CONFLICTS] Could not compare partner figures with the charts (${err?.message || err}).`);
+      }
+    }
+    const conflictRule = conflictNote(partner?.evidence.conflicts);
     // ---- Everything below reads the settled plan: charts, publishers and the channel plan. ----
     const auditInputs: AuditInputs = {
       briefBlock,
@@ -7343,7 +7552,7 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
               ledger: ledgerFor(originalData, auditInputs),
               research: `${partner ? `${partnerRulesFor(partner.evidence)}\n\n` : ""}${researchForPrompt(auditInputs.research)}`,
               draft: currentNarrative(originalData),
-              planNote: planNarrativeNote(originalData),
+              planNote: [planNarrativeNote(originalData), conflictRule].filter(Boolean).join("\n\n"),
             }),
             schema: narrativeSchema,
             onThought: narrativeThoughts.onThought,
@@ -7558,6 +7767,7 @@ Return ONLY the plain text paragraph. No markdown headings or quote blocks.`;
           verticals: Array.isArray(draft?.verticals) ? draft.verticals.filter((id: unknown) => typeof id === "string").slice(0, MAX_BRIEF_VERTICALS) : [],
           verticalsSource: draft?.verticalsSource,
           briefTags: normalizeTags(draft?.briefTags),
+          researchMarketsKept: typeof draft?.researchMarketsKept === "string" ? draft.researchMarketsKept.slice(0, 2000) : undefined,
           budget: draft?.budget,
           campaignLength: draft?.campaignLength,
           planningSettings,

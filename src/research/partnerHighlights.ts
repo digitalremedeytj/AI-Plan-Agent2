@@ -53,11 +53,15 @@ const PAIR_OVERLAP = 0.6;
 const BASELINE_WORDS = new Set([...topicWords("index indexed baseline against average compared reach percent share")]);
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-function findingWords(fact: ResearchFact): Set<string> {
+/** The words a finding is about: not its place, its baseline, or how it was measured. */
+export function findingWords(fact: ResearchFact): Set<string> {
   const place = topicWords(fact.geography);
   // The comparison group is part of the population, and only the index's sentence spells it out.
   const baseline = topicWords(fact.population.match(/baseline:?\s*(.*)$/i)?.[1] ?? "");
-  return new Set([...topicWords(fact.statement)].filter((w) => !place.has(w) && !baseline.has(w) && !BASELINE_WORDS.has(w)));
+  // "...had an index of 120 against the online adult population baseline": when the population does not
+  // name the baseline, those words made a short finding look unlike its own share.
+  const statement = fact.measure === "index" ? fact.statement.replace(/(\w.*?)\b(?:against|versus|vs\.?|compared (?:to|with))\s.*$/i, "$1") : fact.statement;
+  return new Set([...topicWords(statement)].filter((w) => !place.has(w) && !baseline.has(w) && !BASELINE_WORDS.has(w)));
 }
 
 /**

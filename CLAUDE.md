@@ -100,14 +100,23 @@ src/research/           Crawl, Brief of Record (the audience every step is built
                         labels are internal, and nothing is suggested until a person has confirmed
                         them), factReview (which figures need a closer look, finding a figure in its
                         source file, joining a second reading to a review),
+                        partnerMatch / partnerMatchAsk (which plan sections each approved figure
+                        helps, asked beside the web research; unmatched figures never reach the
+                        writers unless pinned, and word matching is the fallback),
+                        partnerConflicts / partnerConflictFind (where a partner figure disagrees with a chart
+                        or argues against the text; the planner chooses, and clients must never be able to
+                        tell there was a conflict),
+                        researchMarkets (the question asked before generating when research covers markets
+                        the plan does not),
                         partnerHighlights (a dataset's key highlights in the library: the model picks and
                         words, code draws from the figures each time; must never name a partner), planHighlights ("What
                         the research says" on a plan, asked for after delivery; anything shown to a client
                         goes through clientHighlights), partnerProof (the partner figure beside a part of the plan;
                         anything that renames a persona must call renamePersonaInEvidence),
                         libraryHealth (how old research is, and the Coverage view), citedFigures (which partner
-                        figures the plan cites and where; computed from the plan on screen, never
-                        stored, and it also decides which figures a share link carries), partnerShare (what a share link may carry of a plan's research: a
+                        figures the plan cites and where, and planCallouts, the one source for the
+                        "Based on / Supported by / Context from" notes; computed from the plan on
+                        screen, never stored, and it also decides which figures a share link carries), partnerShare (what a share link may carry of a plan's research: a
                         new internal profile field must be dropped there), partnerReinforcement
                         (partner research on
                         a finished plan: narrative rewrite, budget moves that must cite approved

@@ -9,7 +9,8 @@ import { clientPeriod } from "../research/partnerData";
 import { chartCaption, clientCharts, timesAverage } from "../research/partnerCharts";
 import { captionBeside } from "../research/partnerHighlights";
 import { clientHighlights } from "../research/planHighlights";
-import { personaItem, placeProof } from "../research/partnerProof";
+import { planCallouts } from "../research/citedFigures";
+import { basedCredits, calloutLabel, personaItem } from "../research/partnerProof";
 import { clientReach, hasTwoPartSummary } from "../research/personaSummary";
 import { segmentsForPersona } from "../research/personaSlides";
 import { publisherKey } from "../qa/publisherSelection";
@@ -34,11 +35,16 @@ export function exportProfileToMarkdown(
   const hidden = new Set(profile.hiddenSections || []);
 
   // The partner figures beside the points they back up, as on screen.
-  const proof = placeProof(profile, "client");
-  const proofAt = (place: string, before = "", after = "\n\n") => (proof.get(place) ?? []).map(({ proof: p }) => {
+  const callouts = planCallouts(profile, "client");
+  const proofAt = (place: string, before = "", after = "\n\n") => {
+    const here = callouts.get(place);
+    if (!here) return "";
+    const based = here.based.length ? `${before}**Based on ${basedCredits(here.based)}**: ${here.based.map((f) => f.statement.replace(/[^.!?]$/, "$&.")).join(" ")}${after}` : "";
+    return based + here.proofs.map(({ proof: p }) => {
     const figures = p.figures.map((f, i) => [i > 0 || !p.sentence ? "" : f.statement, [f.display, f.note].filter(Boolean).join(", "), captionBeside(f.caption, i > 0 ? f.statement : p.sentence || f.statement)].filter(Boolean).join(" · ") + (i > 0 ? ` (${f.statement})` : ""));
-    return `${before}**Supported by ${p.credit}**: ${(p.sentence || p.figures[0].statement).replace(/[^.!?]$/, "$&.")} *${figures.join("; ")}*${after}`;
-  }).join("");
+    return `${before}**${calloutLabel(p)}**: ${(p.sentence || p.figures[0].statement).replace(/[^.!?]$/, "$&.")} *${figures.join("; ")}*${after}`;
+    }).join("");
+  };
 
   // What failed or was not found travels with the export, the same as on screen.
   if (profile.generationAlerts && profile.generationAlerts.length > 0) {

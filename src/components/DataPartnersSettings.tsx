@@ -2,6 +2,7 @@ import React from "react";
 import { ImagePlus, Loader2, Trash2 } from "lucide-react";
 import * as api from "../api/client";
 import type { PartnerProvider, PartnerProviderOverride } from "../research/partnerData";
+import { conflictChoiceOf, NUMBER_CHOICES, type NumberChoice } from "../research/partnerConflicts";
 import { PartnerLogo } from "./PartnerLogo";
 
 // Settings -> Data Partners: each partner's logo and the line a client reads under it on a plan.
@@ -9,6 +10,45 @@ import { PartnerLogo } from "./PartnerLogo";
 // shows the logo as it is here today, so uploading one later updates plans already shared.
 
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+
+/** Part of the planning settings, so it is saved with the drawer's own button, not the one below the logos. */
+export function ConflictDefaultSetting({ value, onChange }: { value?: NumberChoice; onChange: (choice: NumberChoice) => void }) {
+  const chosen = conflictChoiceOf(value);
+  return (
+    <fieldset>
+      <legend className="text-sm font-bold text-slate-900">When partner figures and our estimates disagree</legend>
+      <p className="text-xs text-slate-500 mt-0.5">New plans start with this, and planners can choose differently on each plan. Saved plans don't change. Charts built on published figures keep them until a planner chooses otherwise.</p>
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
+        {NUMBER_CHOICES.map((o) => (
+          <label key={o.value} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 text-xs ${chosen === o.value ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+            <input type="radio" name="partner-conflict-choice" checked={chosen === o.value} onChange={() => onChange(o.value)} className="mt-0.5" />
+            <span><span className="font-semibold text-slate-900">{o.label}</span><span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{o.description}</span></span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function ResearchMarketsSetting({ ask, onChange }: { ask: boolean; onChange: (ask: boolean) => void }) {
+  return (
+    <fieldset>
+      <legend className="text-sm font-bold text-slate-900">When research covers markets the plan does not</legend>
+      <p className="text-xs text-slate-500 mt-0.5">Asked after someone clicks Generate. Nothing is chosen for them.</p>
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
+        {[
+          { value: true, label: "Ask before generating", description: "The planner can target those markets or keep the plan as it is." },
+          { value: false, label: "Don't ask", description: "The plan keeps its geography, and the research is still used." },
+        ].map((o) => (
+          <label key={o.label} className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2.5 text-xs ${ask === o.value ? "border-indigo-300 bg-indigo-50/50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
+            <input type="radio" name="ask-research-markets" checked={ask === o.value} onChange={() => onChange(o.value)} className="mt-0.5" />
+            <span><span className="font-semibold text-slate-900">{o.label}</span><span className="mt-0.5 block text-[11px] leading-snug text-slate-500">{o.description}</span></span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 export function DataPartnersSettings({ readOnly }: { readOnly: boolean }) {
   const [providers, setProviders] = React.useState<PartnerProvider[] | null>(null);

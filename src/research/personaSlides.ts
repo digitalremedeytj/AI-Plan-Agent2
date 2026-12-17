@@ -6,7 +6,8 @@
 import type { Persona, SegmentRecommendation } from "../types";
 import { isPersonaAvatarShared, isPersonaShared } from "./personaVisibility";
 import { clientReach, hasTwoPartSummary } from "./personaSummary";
-import { personaItem, placeProof, type PartnerProof } from "./partnerProof";
+import { shownProof } from "./citedFigures";
+import { calloutLabel, personaItem, type PartnerProof } from "./partnerProof";
 import { captionBeside } from "./partnerHighlights";
 import { orderSegmentsForDisplay } from "./segmentRecommendations";
 
@@ -22,7 +23,10 @@ export const MAX_SEGMENTS = 10;
 
 export interface SlideProof {
   id: string;
-  credit: string;
+  /** "Supported by Acme Panel". */
+  label: string;
+  /** Worth knowing, not evidence, so it is drawn lighter. */
+  context: boolean;
   sentence: string;
   display: string;
   detail: string;
@@ -70,7 +74,7 @@ const tagOf = (persona: Persona, uploadedPlan: boolean): string | null =>
 const slideProof = (proof: PartnerProof): SlideProof => {
   const [lead] = proof.figures;
   const sentence = proof.sentence || lead.statement;
-  return { id: proof.id, credit: proof.credit, sentence, display: lead.display, detail: [lead.note, captionBeside(lead.caption, sentence)].filter(Boolean).join(" · ") };
+  return { id: proof.id, label: calloutLabel(proof), context: proof.level === "context", sentence, display: lead.display, detail: [lead.note, captionBeside(lead.caption, sentence)].filter(Boolean).join(" · ") };
 };
 
 /** The personas as the slides show them. Empty when the planner hid the whole section. */
@@ -78,7 +82,7 @@ export function slidePersonas(profile: any, options: { uploadedPlan?: boolean } 
   const hidden = new Set<string>(Array.isArray(profile?.hiddenSections) ? profile.hiddenSections : []);
   const personas: Persona[] = Array.isArray(profile?.personas) ? profile.personas : [];
   if (hidden.has("personas")) return [];
-  const proof = placeProof(profile, "client");
+  const proof = shownProof(profile, "client");
   // Segments name personas by position, so the position is taken before any are left out.
   return personas.flatMap((persona, index) => {
     if (!isPersonaShared(persona) || !persona.name?.trim()) return [];

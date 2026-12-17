@@ -62,7 +62,7 @@ import type { AudienceShareFilter, ReachMediaTypeSetting } from "../planning/rea
 import { DMA_MARKETS, DMA_SOURCE_LABEL } from "../planning/knowledge/dmaMarkets";
 import { NATIONAL_TV_HOUSEHOLDS, STATE_HOUSEHOLDS, STATE_HOUSEHOLDS_SOURCE_LABEL } from "../planning/knowledge/stateHouseholds";
 import { ScoutPromptsSettings } from "./ScoutPromptsSettings";
-import { DataPartnersSettings } from "./DataPartnersSettings";
+import { ConflictDefaultSetting, DataPartnersSettings, ResearchMarketsSetting } from "./DataPartnersSettings";
 import { VerticalsSettings } from "./VerticalsSettings";
 import { UsageReport } from "./UsageReport";
 import { DashboardLinksPanel } from "./DashboardLinksPanel";
@@ -821,7 +821,7 @@ export function SettingsDrawer({ open, settings, ctvPublishers, onClose, onSave,
           
           {/* ScoutAI prompt library: its own record, saved from inside the tab */}
           {activeTab === "prompts" && <ScoutPromptsSettings readOnly={readOnly} />}
-          {activeTab === "partners" && <div className="space-y-6"><DataPartnersSettings readOnly={readOnly} /><VerticalsSettings readOnly={readOnly} /></div>}
+          {activeTab === "partners" && <div className="space-y-6"><ConflictDefaultSetting value={draftSettings.partnerConflictChoice} onChange={(partnerConflictChoice) => setDraftSettings((curr) => ({ ...curr, partnerConflictChoice }))} /><ResearchMarketsSetting ask={draftSettings.askResearchMarkets !== false} onChange={(askResearchMarkets) => setDraftSettings((curr) => ({ ...curr, askResearchMarkets }))} /><DataPartnersSettings readOnly={readOnly} /><VerticalsSettings readOnly={readOnly} /></div>}
 
           {/* TAB 1: RECOMMENDED CTV PUBLISHERS */}
           {activeTab === "publishers" && (
@@ -2749,7 +2749,8 @@ export function SettingsDrawer({ open, settings, ctvPublishers, onClose, onSave,
             </div>
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
-            {/* The prompts tab saves itself and Usage is read-only; these act on the planning settings only. */}
+            {/* The prompts tab saves itself and Usage is read-only; these act on the planning settings only. Data Partners has one
+                of those beside its own records, so it can be saved there, but resetting every setting from it would surprise. */}
             <button
               type="button"
               disabled={readOnly}
@@ -2777,7 +2778,7 @@ export function SettingsDrawer({ open, settings, ctvPublishers, onClose, onSave,
                 type="button"
                 onClick={handleSave}
                 disabled={readOnly}
-                hidden={activeTab === "prompts" || activeTab === "partners" || activeTab === "dashboard" || activeTab === "usage" || activeTab === "people"}
+                hidden={activeTab === "prompts" || activeTab === "dashboard" || activeTab === "usage" || activeTab === "people"}
                 title={readOnly ? "Only administrators can change global settings." : undefined}
                 className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-2 text-sm font-bold text-white hover:bg-indigo-700 shadow-sm sm:flex-none disabled:cursor-not-allowed disabled:bg-slate-300"
               >

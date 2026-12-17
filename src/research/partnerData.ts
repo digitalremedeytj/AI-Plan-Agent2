@@ -22,6 +22,8 @@ import type { CompetitiveLandscape, PartnerAllocationChange } from "./partnerRei
 import { labelingRules, labelProblem, normalizeLabels, DEFAULT_VERTICALS, type DatasetAudience, type DatasetLabels, type Vertical } from "./datasetLabels";
 import { isPeriodEnd } from "./libraryHealth";
 import { fitLines, rankFacts, shareBudget, type PartnerBrief } from "./factRelevance";
+import { helpsText, lineHelps, matchedFacts, type FigureMatch, type PlanQuestionId, type ResearchMatch, type UnmatchedFigures } from "./partnerMatch";
+import type { PartnerConflict } from "./partnerConflicts";
 
 export type PartnerProviderId = "gwi" | "resonate" | "mediaradar" | "statista" | "census" | "other";
 
@@ -463,6 +465,12 @@ export interface PartnerEvidence {
   figures?: PlanFigure[];
   /** Fact ids the planner asked the plan to use. Planners only: never on a share link. */
   pinned?: string[];
+  /** Which parts of the plan each figure helps (partnerMatch.ts). Planners only. Absent when figures were chosen by word matching. */
+  matches?: FigureMatch[];
+  /** Approved figures that help no part of this plan, and why. Planners only. */
+  unmatched?: UnmatchedFigures[];
+  /** Where the research disagrees with the plan, and what a planner chose (partnerConflicts.ts). Planners only. */
+  conflicts?: PartnerConflict[];
   /** Competitor spend from the partner data, every value read from an approved figure. */
   competitive?: CompetitiveLandscape;
   /** Up to three charts drawn from approved figures (partnerCharts.ts). */
@@ -537,7 +545,7 @@ export function creditForPlan(dataset: Pick<ResearchDatasetSummary, "provider" |
 /** A fact's period, or the upload's when the figure has none of its own. */
 export const factPeriod = (fact: Pick<ResearchFact, "period">, dataset: Pick<ResearchDatasetSummary, "period">) => clientPeriod(fact.period) || clientPeriod(dataset.period);
 
-function factLine(fact: ResearchFact, period: string, credit: string, scrub: (s: string) => string): string {
+function factLine(fact: ResearchFact, period: string, credit: string, scrub: (s: string) => string, helps = ""): string {
   const qualifiers = [
     `source: ${credit}`,
     `measure: ${FACT_MEASURE_LABELS[fact.measure].toLowerCase()}`,
@@ -545,6 +553,7 @@ function factLine(fact: ResearchFact, period: string, credit: string, scrub: (s:
     fact.geography && `geography: ${scrub(fact.geography)}`,
     period && `period: ${scrub(period)}`,
     fact.fromSummary && "from a written summary of the data",
+    helps,
   ].filter(Boolean);
   return `- ${scrub(fact.statement)} (${qualifiers.join("; ")})`;
 }
@@ -554,7 +563,9 @@ export interface PartnerLeftOut {
   datasetId: string;
   credit: string;
   used: number;
+  /** How many could have been used: every approved figure, or the ones that match this plan. */
   approved: number;
+  matched?: boolean;
   /** The figures left out, most relevant first. */
   figures: PlanFigure[];
 }
@@ -570,30 +581,36 @@ const HEADER_MARKETS = 10;
  * share the character budget, so one large export cannot crowd out the rest, and each fills its
  * share with the figures most relevant to the brief. Pinned figures come first and always fit:
  * their room is set aside before the rest is shared out.
+ *
+ * With a match, only matched and pinned figures go in, even when there is room for more: a writer given
+ * a figure with no bearing on the brief tends to use it.
  */
 export function buildPartnerDossier(
   datasets: ResearchDataset[],
-  options: { advertiserName: string; brief?: PartnerBrief; providers?: PartnerProvider[]; now?: string; maxChars?: number; pinned?: string[] },
+  options: { advertiserName: string; brief?: PartnerBrief; providers?: PartnerProvider[]; now?: string; maxChars?: number; pinned?: string[]; match?: ResearchMatch | null },
 ): { dossier: { label: string; text: string }; evidence: PartnerEvidence; leftOut: PartnerLeftOut[]; droppedPins: number } | null {
   const providers = options.providers ?? PARTNER_PROVIDERS;
-  const usable = datasets
-    .filter((d) => !d.archived)
-    .map((d) => ({ dataset: d, facts: d.facts.filter((f) => f.status === "approved") }))
-    .filter((d) => d.facts.length > 0);
-  if (usable.length === 0) return null;
   const pins = normalizePins(options.pinned);
   const isPinned = (fact: ResearchFact) => pins.includes(fact.id);
+  const { match } = options;
+  const usable = datasets
+    .filter((d) => !d.archived)
+    .map((d) => {
+      const approved = d.facts.filter((f) => f.status === "approved");
+      const byRelevance = match ? matchedFacts(approved, match, (f) => rankFacts(f, d, options.brief)) : rankFacts(approved, d, options.brief);
+      return { dataset: d, facts: [...(match ? approved : byRelevance).filter(isPinned), ...byRelevance.filter((f) => !isPinned(f))] };
+    })
+    .filter((d) => d.facts.length > 0);
+  if (usable.length === 0) return null;
 
-  const drafts = usable.map(({ dataset, facts }) => {
+  const drafts = usable.map(({ dataset, facts: ranked }) => {
     const scrub = (s: string) => scrubForAdvertiser(s, dataset.advertiserName, options.advertiserName);
     const credit = creditForPlan(dataset, options.advertiserName, providers);
-    const byRelevance = rankFacts(facts, dataset, options.brief);
-    const ranked = [...byRelevance.filter(isPinned), ...byRelevance.filter((f) => !isPinned(f))];
     const marketNames = dataset.markets.map(scrub);
     const markets = marketNames.length > HEADER_MARKETS ? `${marketNames.slice(0, HEADER_MARKETS).join(", ")} +${marketNames.length - HEADER_MARKETS} more` : marketNames.join(", ");
     const period = scrub(clientPeriod(dataset.period));
     const header = `=== ${credit}: ${scrub(dataset.description) || providerById(dataset.provider, providers).description}${markets ? ` | markets: ${markets}` : ""}${period ? ` | period: ${period}` : ""} ===`;
-    const lines = ranked.map((fact) => factLine(fact, factPeriod(fact, dataset), credit, scrub));
+    const lines = ranked.map((fact) => factLine(fact, factPeriod(fact, dataset), credit, scrub, helpsText(fact.id, match)));
     const figures = ranked.map((f) => toPlanFigure(f, dataset, options.advertiserName, providers));
     return { dataset, scrub, credit, figures, marketNames, period, header, lines };
   });
@@ -614,7 +631,7 @@ export function buildPartnerDossier(
     const count = kept.length;
     if (count < figures.length) {
       const keptSet = new Set(kept);
-      leftOut.push({ datasetId: dataset.id, credit, used: count, approved: figures.length, figures: figures.filter((_, j) => !keptSet.has(j)) });
+      leftOut.push({ datasetId: dataset.id, credit, used: count, approved: figures.length, ...(match ? { matched: true } : {}), figures: figures.filter((_, j) => !keptSet.has(j)) });
     }
     if (count === 0) continue;
     given.push(...kept.map((j) => figures[j]));
@@ -646,6 +663,7 @@ export function buildPartnerDossier(
       factCount: given.length,
       figures: given,
       ...(pinned.length ? { pinned } : {}),
+      ...(match ? { matches: match.matches, unmatched: match.unmatched } : {}),
     },
     leftOut,
     droppedPins: pins.length - pinned.length,
@@ -655,15 +673,17 @@ export function buildPartnerDossier(
 /**
  * A built dossier cut to a shorter length for a step that reads less of it (channel scoring). Cut
  * off at a character count, it lost whole datasets; here every dataset keeps its first, most
- * relevant figures. Works on the text because that is all a saved plan keeps.
+ * relevant figures. Works on the text because that is all a saved plan keeps. `first` names the
+ * sections the step writes, whose matched figures go ahead of the rest.
  */
-export function condensePartnerDossier(text: string, maxChars: number): string {
+export function condensePartnerDossier(text: string, maxChars: number, first: PlanQuestionId[] = []): string {
   if (text.length <= maxChars) return text;
   const [intro, ...sections] = text.split(/\n\n(?==== )/);
   if (sections.length === 0) return text.slice(0, maxChars);
   const shares = shareBudget(sections.map((s) => s.length + SECTION_BREAK.length), maxChars - intro.length);
   const kept = sections.flatMap((section, i) => {
-    const [header, ...lines] = section.split("\n");
+    const [header, ...all] = section.split("\n");
+    const lines = [...all.filter((l) => lineHelps(l, first)), ...all.filter((l) => !lineHelps(l, first))];
     const fitted = fitLines(header, lines, shares[i] - SECTION_BREAK.length);
     return fitted.kept.length > 0 ? [fitted.text] : [];
   });
@@ -672,7 +692,7 @@ export function condensePartnerDossier(text: string, maxChars: number): string {
 
 /** "37 of 119 approved Resonate figures", for the planner's notice. */
 export function describeLeftOut(leftOut: PartnerLeftOut[]): string {
-  return leftOut.map((d) => `${d.used} of ${d.approved} approved ${d.credit} figures`).join(", ");
+  return leftOut.map((d) => `${d.used} of ${d.approved} ${d.matched ? "relevant" : "approved"} ${d.credit} figures`).join(", ");
 }
 
 /**
@@ -689,14 +709,15 @@ export const PARTNER_DATA_RULES = `PARTNER DATA RULES (the plan is shown to the 
 1. Use the PARTNER DATA dossier wherever it covers a point. Where it and the web research disagree, use the partner figure.
 2. Credit the partner by name in the prose, e.g. "According to GWI, ..." or "MediaRadar spend data shows ...". Credit each figure to the source named on its line, never to a different one.
 3. A chart value taken from it: copy the figure exactly, set isModeled false, and make the point's source the partner's credit and period, e.g. "GWI (2026)" or "U.S. Census Bureau, ACS 2024".
-4. Every evidence rule applies: keep each figure's measure (index vs share vs spend), population, geography and period exactly as its line states.`;
+4. Every evidence rule applies: keep each figure's measure (index vs share vs spend), population, geography and period exactly as its line states.
+5. "helps:" on a line names the parts of the plan that figure was matched to. Look there first for evidence when you write that part, and use the figure where it fits the point. One marked "(context)" is background: never present it as proof of the point. A figure that does not fit what you are saying is left out.`;
 
 /** The partner rules for one plan's writers, naming the figures its planner pinned. */
 export function partnerRulesFor(evidence: Pick<PartnerEvidence, "figures" | "pinned"> | null | undefined): string {
   const pinned = (evidence?.figures || []).filter((f) => evidence?.pinned?.includes(f.id));
   if (pinned.length === 0) return PARTNER_DATA_RULES;
   return `${PARTNER_DATA_RULES}
-5. The planner asked for these figures to appear in the plan. Use each one once where it fits the point being made, with its partner named and the figure copied exactly. Leave one out rather than force it into a point it does not support, and never mention that it was requested:
+6. The planner asked for these figures to appear in the plan. Use each one once where it fits the point being made, with its partner named and the figure copied exactly. Leave one out rather than force it into a point it does not support, and never mention that it was requested:
 ${pinned.map((f) => `- ${f.statement} (source: ${f.credit})`).join("\n")}`;
 }
 

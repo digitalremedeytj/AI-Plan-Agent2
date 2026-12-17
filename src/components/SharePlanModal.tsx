@@ -12,6 +12,7 @@ import {
   Lock
 } from "lucide-react";
 import * as api from "../api/client";
+import { unreviewedConflicts } from "../research/partnerConflictFind";
 import { track } from "../analytics";
 
 interface SharePlanModalProps {
@@ -21,6 +22,9 @@ interface SharePlanModalProps {
   planTitle: string;
   isShared?: boolean;
   shareToken?: string | null;
+  /** Undefined for a plan that is not open: it is looked up. */
+  unreviewedConflicts?: number;
+  onReviewConflicts?: () => void;
   onShareStatusChanged: (isShared: boolean, shareToken: string | null) => void;
 }
 
@@ -31,8 +35,20 @@ export const SharePlanModal: React.FC<SharePlanModalProps> = ({
   planTitle,
   isShared: initialIsShared = false,
   shareToken: initialShareToken = null,
+  unreviewedConflicts: knownConflicts,
+  onReviewConflicts,
   onShareStatusChanged,
 }) => {
+  const [foundConflicts, setFoundConflicts] = useState(0);
+  const conflicts = knownConflicts ?? foundConflicts;
+  React.useEffect(() => {
+    setFoundConflicts(0);
+    if (!isOpen || knownConflicts !== undefined || !planId) return;
+    let current = true;
+    // Only a warning, so a plan that cannot be read is shared without it.
+    api.getPlan(planId).then((plan) => { if (current) setFoundConflicts(unreviewedConflicts((plan.payload as any)?.profile)); }).catch(() => {});
+    return () => { current = false; };
+  }, [isOpen, knownConflicts, planId]);
   const [isShared, setIsShared] = useState<boolean>(Boolean(initialIsShared && initialShareToken));
   const [shareToken, setShareToken] = useState<string | null>(initialShareToken);
   const [isLoading, setIsLoading] = useState(false);
@@ -167,6 +183,14 @@ export const SharePlanModal: React.FC<SharePlanModalProps> = ({
             <div className="p-3 bg-rose-50 border border-rose-100 rounded-xl text-xs text-rose-700 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {conflicts > 0 && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="flex-1">Partner research disagrees with this plan in {conflicts === 1 ? "one place" : `${conflicts} places`} you haven't reviewed. Clients won't see that, but review {conflicts === 1 ? "it" : "them"} before you share.</span>
+              {onReviewConflicts && <button type="button" onClick={onReviewConflicts} className="shrink-0 font-bold text-indigo-700 hover:underline cursor-pointer">Review</button>}
             </div>
           )}
 

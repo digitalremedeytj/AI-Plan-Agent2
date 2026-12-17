@@ -46,7 +46,7 @@ export function ChartCard({ title, source, isModeled, children, tableData, table
           {partner && (
             <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full border border-emerald-200">
               <ShieldCheck className="w-3 h-3" />
-              Partner data: {partner.name}
+              Based on {partner.name}
             </span>
           )}
           {isModeled && !hideModeledBadge && (

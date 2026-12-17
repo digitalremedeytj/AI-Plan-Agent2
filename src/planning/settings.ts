@@ -1,6 +1,7 @@
 import type { CanonicalMediaType } from "../types";
 import { planningKnowledgeBase } from "./knowledge/normalizeWorkbook";
 import { DIGITAL_REMEDY_PRODUCT_REGISTRY } from "./knowledge/registry";
+import { conflictChoiceOf, DEFAULT_CONFLICT_CHOICE, NUMBER_CHOICES, type NumberChoice } from "../research/partnerConflicts";
 import {
   buildDefaultReachSettings,
   cloneReachSettings,
@@ -321,6 +322,13 @@ export interface PlanningSettings {
    * so settings saved before it existed, including those pinned to saved plans, read as balanced.
    */
   planFocus?: PlanFocus;
+  /**
+   * What a new plan does when a partner's figures and a chart disagree, until a planner reviews it.
+   * Optional so settings saved before it existed, which saved plans are pinned to, read the default.
+   */
+  partnerConflictChoice?: NumberChoice;
+  /** Ask before generating when partner research covers markets the plan does not. Optional: absent asks. */
+  askResearchMarkets?: boolean;
   /** Assumptions behind Est. Monthly Reach and Avg Monthly Frequency. See src/planning/reach. */
   reach: ReachSettings;
   /** One row per live workbook measurement product. See mergeMeasurementSettings. */
@@ -486,6 +494,8 @@ function buildDefaultSettings(): PlanningSettings {
         };
       }),
     planFocus: DEFAULT_PLAN_FOCUS,
+    partnerConflictChoice: DEFAULT_CONFLICT_CHOICE,
+    askResearchMarkets: true,
     ctvPublisherTargetCount: 8,
     ctvTier1TargetPercent: 35,
     ctvTier2TargetPercent: 45,
@@ -542,6 +552,8 @@ export function clonePlanningSettings(settings: PlanningSettings): PlanningSetti
       attachesTo: [...(enhancement.attachesTo || [])],
     })),
     planFocus: planFocusOf(settings.planFocus),
+    partnerConflictChoice: conflictChoiceOf(settings.partnerConflictChoice),
+    askResearchMarkets: settings.askResearchMarkets !== false,
     ctvPublisherTargetCount: typeof settings.ctvPublisherTargetCount === "number" && Number.isFinite(settings.ctvPublisherTargetCount)
       ? Math.max(1, Math.min(30, Math.round(settings.ctvPublisherTargetCount)))
       : 8,
@@ -716,6 +728,8 @@ export function validatePlanningSettings(value: unknown): SettingsValidationResu
     : 8;
   if (candidate.planFocus !== undefined && planFocusOf(candidate.planFocus) !== candidate.planFocus) errors.push("Plan focus must be Focused, Balanced or Broad.");
   const planFocus = planFocusOf(candidate.planFocus);
+  if (candidate.partnerConflictChoice !== undefined && !NUMBER_CHOICES.some((c) => c.value === candidate.partnerConflictChoice)) errors.push("The choice for disagreeing partner figures is not one of the options.");
+  const partnerConflictChoice = conflictChoiceOf(candidate.partnerConflictChoice);
 
   const ctvTier1TargetPercent = typeof candidate.ctvTier1TargetPercent === "number" && Number.isFinite(candidate.ctvTier1TargetPercent)
     ? Math.max(0, Math.min(100, Math.round(candidate.ctvTier1TargetPercent)))
@@ -760,6 +774,8 @@ export function validatePlanningSettings(value: unknown): SettingsValidationResu
       publishers,
       enhancements,
       planFocus,
+      partnerConflictChoice,
+      askResearchMarkets: candidate.askResearchMarkets !== false,
       ctvPublisherTargetCount,
       ctvTier1TargetPercent,
       ctvTier2TargetPercent,
@@ -831,12 +847,15 @@ function migrateToVersion5Shape(value: object, defaults: PlanningSettings): unkn
  * follow the live settings rather than the revision a plan is pinned to: an item switched off
  * today is hidden on every plan, share links included.
  */
-export type DisplaySettings = Pick<PlanningSettings, "overviewMetrics" | "internalOnly">;
+export type DisplaySettings = Pick<PlanningSettings, "overviewMetrics" | "internalOnly" | "askResearchMarkets">;
 
 export function displaySettingsOf(settings: unknown): DisplaySettings {
   const stored = settings && typeof settings === "object" ? (settings as Record<string, unknown>) : {};
   const merged = withMergedInternalOnly(withMergedOverviewMetrics(stored));
   return {
+    // Not about display, but it is also a switch that must follow the team's setting today, not the revision
+    // an open plan is pinned to.
+    askResearchMarkets: stored.askResearchMarkets !== false,
     overviewMetrics: (merged.overviewMetrics as OverviewMetricSetting[]).map((metric) => ({ ...metric, show: metric.show === true })),
     internalOnly: (merged.internalOnly as InternalOnlySetting[]).map((setting) => ({ ...setting, show: setting.show === true })),
   };

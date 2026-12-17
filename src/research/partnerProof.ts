@@ -7,6 +7,9 @@
 // erase it. Because the plan keeps changing after proof is written, whether a proof still has its place
 // is asked each time it is shown.
 //
+// A figure that does not prove the point but is worth knowing there is shown more lightly, as context. It
+// is the same record with a level, so everything that edits, hides, keeps or shares proof covers both.
+//
 // Whether a figure backs up a point is the model's judgment; what code can check it does, and when
 // unsure the answer is no proof. No rule or prompt here may name a partner. Pure: shared by the server
 // and the browser.
@@ -20,6 +23,7 @@ import { topicWords } from "./factRelevance";
 import { figureValue, timesAverage } from "./partnerCharts";
 import { creditForPlan, scrubForAdvertiser, type PartnerProviderId, type ResearchDataset, type ResearchFact } from "./partnerData";
 import { captionBeside, headlineProblem, isNearAverage, isSmallGroup, strengthOf, viewHighlight } from "./partnerHighlights";
+import { heldBeside, heldEverywhere } from "./partnerConflicts";
 import { absentChannelIn, CAUSE, fundedChannels, sourcesFor, type HighlightContext, type PlanHighlightsAsk } from "./planHighlights";
 import { PARTNER_PROOF_SECTION } from "./partnerSections";
 import { isPersonaShared } from "./personaVisibility";
@@ -50,6 +54,10 @@ export interface ProofFigure {
 
 export interface PartnerProof {
   id: string;
+  /** Absent: it backs the place up. "context": about the same subject, and proves nothing. */
+  level?: "context";
+  /** Context a planner asked for, so it is shown even beside something stronger. */
+  chosen?: true;
   target: ProofTarget;
   /** Empty: the partner's sentence is shown. */
   sentence: string;
@@ -62,6 +70,8 @@ export interface PartnerProof {
   factIds: string[];
   /** Every figure shown, including a share found through its index. */
   shownIds: string[];
+  /** The rest of the breakdown, when the sentence says its figure leads. Checked, never shown. Team only. */
+  againstIds?: string[];
   /** An index whose group size the partner did not report. Team only. */
   sizeUnknown?: boolean;
   /** Someone reworded it or chose to keep it, so finding highlights again leaves it alone. Team only. */
@@ -74,8 +84,11 @@ const PROOF_PER_PLACE = 2;
 /** One strong number is not stamped across the plan. */
 const PLACES_PER_FIGURE = 2;
 const MAX_PROOF = 14;
+/** Context is easy to find and easy to ignore, so a plan has little of it. */
+const MAX_CONTEXT = 4;
 const PROOF_FIGURES = 2;
 const MAX_SENTENCE = 130;
+const MAX_AGAINST = 12;
 
 // ---- The places proof can go ----
 
@@ -178,7 +191,7 @@ export interface PlacedProof {
 /** A reworded takeaway still shares most of its subject words with the one the proof was written for. */
 const SAME_ITEM = 0.5;
 
-function findPlace(target: ProofTarget, places: ProofPlace[]): ProofPlace | null {
+export function findPlace(target: ProofTarget, places: ProofPlace[]): ProofPlace | null {
   const same = places.filter((p) => p.target.section === target.section && p.target.item === target.item);
   const exact = same.find((p) => p.target.text === target.text);
   if (exact || target.excerpt === undefined) return exact ?? same[0] ?? null;
@@ -190,13 +203,18 @@ function findPlace(target: ProofTarget, places: ProofPlace[]): ProofPlace | null
   return scored[0] && scored[0].score >= SAME_ITEM ? scored[0].place : null;
 }
 
+/** Shown whatever else is beside it: proof, and context a planner asked for. */
+export const standsAlone = ({ proof }: Pick<PlacedProof, "proof">): boolean => !proof.level || Boolean(proof.chosen);
+
 /** Proof by place, in the order it was written. Proof whose item is gone is left out, and returns with it. */
 export function placeProof(profile: any, viewer: "client" | "team"): Map<string, PlacedProof[]> {
   const out = new Map<string, PlacedProof[]>();
   const list: PartnerProof[] = profile?.partnerEvidence?.proof ?? [];
   if (list.length === 0 || (viewer === "client" && isHidden(profile, PARTNER_PROOF_SECTION))) return out;
   const places = proofPlaces(profile, viewer);
+  const [held, beside] = [heldEverywhere(profile), heldBeside(profile)];
   for (const proof of list) {
+    if (proof.shownIds.some((id) => held.has(id) || beside.get(proof.target.section)?.has(id))) continue;
     const place = findPlace(proof.target, places);
     if (!place) continue;
     const changed = place.target.text === proof.target.text ? null : place.kind === "persona" ? "This persona changed" : "The text changed";
@@ -205,14 +223,15 @@ export function placeProof(profile: any, viewer: "client" | "team"): Map<string,
     if (viewer === "client" && here.length >= PROOF_PER_PLACE) continue;
     out.set(place.key, [...here, { proof, place, changed }]);
   }
+  // Beside proof, context only dilutes it. What a client cannot see does not count as beside it.
+  for (const [key, here] of out) {
+    if (here.some((p) => !p.proof.level && !p.proof.hidden && !p.changed)) out.set(key, here.filter(standsAlone));
+  }
   return out;
 }
 
-/** The proof a client sees, and the only proof anything shown to a client may use. */
-export const clientProof = (profile: any): PlacedProof[] => [...placeProof(profile, "client").values()].flat();
-
-/** The same without what is only for the team. */
-export const proofForShare = (profile: any): PartnerProof[] => clientProof(profile).map(({ proof: { edited: _edited, sizeUnknown: _size, target: { excerpt: _excerpt, ...target }, ...p } }) => ({ ...p, target }));
+/** Proof without what is only for the team. */
+export const proofForShare = (shown: PlacedProof[]): PartnerProof[] => shown.map(({ proof: { edited: _edited, sizeUnknown: _size, againstIds: _against, target: { excerpt: _excerpt, ...target }, ...p } }) => ({ ...p, target }));
 
 /** A planner read a proof beside the new words and kept it. */
 export const keepProof = (placed: PlacedProof): PartnerProof => ({ ...placed.proof, target: placed.place.target, edited: true });
@@ -224,6 +243,12 @@ export function renamePersonaInEvidence(profile: any, before: string, after: str
   for (const p of evidence?.proof ?? []) if (p.target?.section === "personas" && p.target.item === item) p.target = { ...p.target, item: personaItem(after), label: after };
   for (const h of evidence?.highlights ?? []) if (h.supports?.section === "personas" && personaItem(h.supports.item) === item) h.supports = { ...h.supports, item: after, label: after };
 }
+
+/** "Supported by Acme Panel", "Context from Acme Panel". The same words on screen, on slides and in exports. */
+export const calloutLabel = (proof: Pick<PartnerProof, "level" | "credit">) => `${proof.level ? "Context from" : "Supported by"} ${proof.credit}`;
+
+/** "Acme Panel and Beta Index", each once. */
+export const basedCredits = (figures: Array<{ credit: string }>) => [...new Set(figures.map((f) => f.credit))].join(" and ");
 
 // ---- What code can check about a figure and its place ----
 
@@ -277,17 +302,19 @@ function alreadySaid(place: ProofPlace, fact: ResearchFact): boolean {
 function misplaced(place: ProofPlace, fact: ResearchFact): string | null {
   if (place.kind === "publisher" && !namesPublisher(fact, place.target.label)) return "the figure does not name the publisher";
   if (place.kind === "market" && !measuredIn(fact.geography, place.market!)) return "the figure was not measured in that market";
-  if (place.kind === "channel" && !aboutMedia(fact, place.target.label)) return "the figure is not about media";
+  if ((place.kind === "channel" || place.target.section === "deviceShare") && !aboutMedia(fact, place.target.label)) return "the figure is not about media";
   return alreadySaid(place, fact) ? "the text already gives the figure" : null;
 }
 
 // ---- Building one ----
 
-type Choice = Pick<PartnerProof, "id" | "target" | "sentence" | "factIds" | "edited" | "hidden">;
+type Choice = Pick<PartnerProof, "id" | "level" | "target" | "sentence" | "factIds" | "againstIds" | "edited" | "hidden">;
 
 // A sentence that repeats the number is badly put, and the partner's own words can stand in for it. One
 // that says something the figure does not was written to make it fit, so the figure may not fit either.
 const BADLY_PUT = /^It (?:states|reads as|is too)/;
+// Context says what was found and leaves the link to the reader: any claim about the plan is proof's job.
+const ABOUT_THE_PLAN = /\b(?:(?:this|the|our|your) (?:plan|campaign|strategy|section|audience|budget|media mix)|supports?|justif\w+|reinforc\w+|validat\w+|should)\b/i;
 
 /** A proof from its figures as they stand now, or null when it cannot be shown. */
 function build(choice: Choice, sources: ReturnType<typeof sourcesFor>, context: HighlightContext, dropped?: (reason: string) => void): PartnerProof | null {
@@ -320,12 +347,17 @@ function build(choice: Choice, sources: ReturnType<typeof sourcesFor>, context: 
   if (facts[0]?.id !== choice.factIds[0]) return no("its figure is about average, or about too few people");
   let sentence = scrub(choice.sentence);
   if (!choice.edited && sentence) {
-    const wrong = sentenceProblem(sentence, facts, strengthOf(facts[0], pairs), context.absentChannels);
-    if (wrong && !BADLY_PUT.test(wrong)) return no(wrong);
-    if (wrong) sentence = "";
+    const against = (choice.againstIds ?? []).flatMap((id) => dataset.facts.find((f) => f.id === id && !facts.includes(f)) ?? []);
+    const wrong = sentenceProblem(sentence, facts, strengthOf(facts[0], pairs), context.absentChannels, against);
+    // Context makes no claim to fit, and "most of the spend" is a slip about money, not about people. The
+    // partner's own sentence is true in either case.
+    const slip = choice.level || facts[0].measure === "spend" || (wrong && BADLY_PUT.test(wrong));
+    if (wrong && !slip) return no(wrong);
+    if (wrong || (choice.level && ABOUT_THE_PLAN.test(sentence))) sentence = "";
   }
   return {
     id: choice.id,
+    ...(choice.level ? { level: choice.level } : {}),
     target: choice.target,
     sentence,
     figures,
@@ -334,6 +366,7 @@ function build(choice: Choice, sources: ReturnType<typeof sourcesFor>, context: 
     credit: creditForPlan(dataset, context.planAdvertiser, context.providers),
     factIds: facts.map((f) => f.id),
     shownIds,
+    ...(choice.againstIds?.length ? { againstIds: choice.againstIds } : {}),
     ...(sizeUnknown ? { sizeUnknown: true } : {}),
     ...(choice.edited ? { edited: true } : {}),
     ...(choice.hidden ? { hidden: true } : {}),
@@ -341,8 +374,8 @@ function build(choice: Choice, sources: ReturnType<typeof sourcesFor>, context: 
 }
 
 /** Why a proof's sentence says more than its figure does, or null when it is sound. */
-export function sentenceProblem(sentence: string, facts: ResearchFact[], strength: Parameters<typeof headlineProblem>[2], absentChannels?: string[]): string | null {
-  const wrong = headlineProblem(sentence, facts, strength, false, MAX_SENTENCE);
+export function sentenceProblem(sentence: string, facts: ResearchFact[], strength: Parameters<typeof headlineProblem>[2], absentChannels?: string[], against: ResearchFact[] = []): string | null {
+  const wrong = headlineProblem(sentence, [...facts, ...against], strength, false, MAX_SENTENCE);
   if (wrong) return wrong;
   if (CAUSE.test(sentence) && !CAUSE.test(facts[0].statement)) return "It says the figure caused a decision or promises a result. Say what it found";
   return absentChannelIn(sentence.replace(facts[0].statement, ""), (absentChannels ?? []).filter((c) => !facts[0].statement.toLowerCase().includes(c.toLowerCase())));
@@ -352,18 +385,25 @@ export function sentenceProblem(sentence: string, facts: ResearchFact[], strengt
 
 export const PROOF_INSTRUCTION = `PROOF. A second, separate task. The plan can show one figure beside a point it makes, after the words "Supported by", so the client sees the evidence where the decision is. PLACES lists every part of the plan that could have one (P1, P2, ...) and what it says.
 
-10. Work through PLACES one at a time, and for each look for the figure that best backs up what it says. When the research fits the brief, usually several places have one (often 3 to 8): media types, personas, markets and recommendations as well as text. When the research is about something else, none do, and an empty list is right. The test: a client reading that place and that figure together would say "that supports it". Never force one.
+10. Work through PLACES one at a time, and for each look for the figure that best backs up what it says. When the research fits the brief, usually several places have proof (often 3 to 8): media types, personas, markets and recommendations as well as text. When the research is about something else, none do, and an empty list is right. The test: a client reading that place and that figure together would say "that supports it". Never force one.
 11. What backs up each kind of place:
-   - a media type: people using that medium, or what advertisers or competitors spend on it. Use the figure for the same medium under the research's own name for it: ad-supported streaming or video on demand is CTV, browser or web display is display advertising, web or mobile video is online video. A general fact about the audience (what they care about, own or earn) is not proof for a media type.
+   - a media type: people using that medium, or what advertisers or competitors spend on it. Use the figure for the same medium under the research's own name for it: ad-supported streaming or video on demand is CTV, browser or web display is display advertising, web or mobile video is online video. Retargeting is showing ads again to people who already visited, so general display spend is only related to it, not proof. A general fact about the audience (what they care about, own or earn) is not proof for a media type.
    - a publisher: the figure names that publisher.
    - a persona or segment: the figure is about people like that, and shows a trait, need or habit the persona is described by, such as why they buy. It need not cover every trait.
    - a market: the figure was measured in that market, and shows why it is worth targeting.
    - written text (introduction, takeaway, recommendation, overview): the figure bears on a specific claim it makes, not only its topic. For a recommendation, it supports doing what it says.
-   Leave out a figure that argues against the place, or that the place already states. People keeping cable is not proof for people leaving it.
+   - an overview of a chart (top domains, device share, demographics, timing): the figure measures the same thing about the same people. A figure about everyone who lives in one market, or about what advertisers spend, is at most context there.
+   Leave out a figure the place already states. One that argues against the place is never proof or context: people keeping cable is not proof for people leaving it.
 12. because: in a few words, what the place claims and how the figure shows it. objection: then the best objection a sceptical client could make, such as that the figure is about different people, or is as good a reason for the opposite. Both are internal.
-13. fit: "direct" when the figure is evidence for what the place says. "related" when it only shares the topic, the reader must assume something the figure does not show, or the objection is a fair one. Only direct ones are used.
-14. sentence: one sentence of 6 to 18 words saying what the figure found, following every rule for a headline in rule 5, so no numbers. It says what the research found, not what the plan should do, names the place or group measured, and does not name the source.
-15. figures: one figure, or two from the same source when the second adds to the first. If the sentence says something is the largest or leading, the figure's own sentence must say so. Use a figure in at most two places, and prefer different figures for different places. At most ${PROOF_PER_PLACE} proofs for a place.`;
+13. fit:
+   - "direct": the figure is evidence for what the place says.
+   - "context": it is not evidence, because the reader would have to assume something it does not show or the objection is a fair one, but it is about the same subject and a client reading that place would be glad to know it. It is shown more lightly, after the word "Context". Example: which screens competitors buy ads on, beside which devices the audience uses.
+   - "against": it argues against the place, or gives a different value for what the place measures.
+   - "none": it only shares a word or a topic.
+   Return an entry for EVERY place marked "chart overview", with the figure that fits it best, even when the fit is "against" or "none": this is how each one gets looked at. Figures whose notes say they may help that part are the first to consider. Then add context for other places that have no proof, when it is worth a client's attention. At most ${MAX_CONTEXT} contexts in the plan, one for a place.
+   For context choose the most telling figure: the largest in its breakdown over a smaller one, and one about several markets over one about a single market, even when the same figure is proof elsewhere.
+14. sentence: one sentence of 6 to 18 words saying what the figure found, following every rule for a headline in rule 5, so no numbers. "some" is for a share of people: never write it about money, and when the figure is the largest in its breakdown say that it leads instead ("leads", not "most"). It says what the research found, not what the plan should do, names the place or group measured, and does not name the source. For context this matters most: say whose figure it is ("Broadband competitors", "Some Boston households"), and nothing about the plan or why it is shown.
+15. figures: one figure, or two from the same source when the second adds to the first. If the sentence says something is the largest or leading, list every other figure in that breakdown in against, so it can be checked; they are not shown. Otherwise leave against empty. Use a figure in at most two places, and prefer different figures for different places. At most ${PROOF_PER_PLACE} proofs for a place.`;
 
 export const proofSchema = {
   type: "array",
@@ -372,12 +412,13 @@ export const proofSchema = {
     properties: {
       place: { type: "string", description: "A ref like P4." },
       figures: { type: "array", items: { type: "string", description: "A ref like F3." } },
+      against: { type: "array", items: { type: "string", description: "A ref like F3." } },
       because: { type: "string" },
       objection: { type: "string" },
       sentence: { type: "string" },
-      fit: { type: "string", enum: ["direct", "related"] },
+      fit: { type: "string", enum: ["direct", "context", "against", "none"] },
     },
-    required: ["place", "figures", "because", "objection", "sentence", "fit"],
+    required: ["place", "figures", "against", "because", "objection", "sentence", "fit"],
   },
 };
 
@@ -386,21 +427,23 @@ const LONGEST_PLACE = 900;
 /** The places as the model sees them. Some are not on every kind of plan, so the caller can leave them out. */
 export function proofInput(profile: any, leaveOut: (place: ProofPlace) => boolean = () => false): { places: Map<string, ProofPlace>; text: string } {
   const places = new Map(proofPlaces(profile).filter((p) => !leaveOut(p)).map((p, i) => [`P${i + 1}`, p]));
+  const kind = (p: ProofPlace) => (p.target.item === "overview" ? "chart overview" : kinds[p.kind]);
   const kinds: Record<ProofPlace["kind"], string> = { text: "text", persona: "persona", segment: "audience segment", channel: "media type", publisher: "streaming TV publisher", market: "market" };
-  return { places, text: `PLACES:\n${[...places].map(([ref, p]) => `[${ref}] ${p.target.label} (${kinds[p.kind]}): ${p.says.slice(0, LONGEST_PLACE)}`).join("\n")}` };
+  return { places, text: `PLACES:\n${[...places].map(([ref, p]) => `[${ref}] ${p.target.label} (${kind(p)}): ${p.says.slice(0, LONGEST_PLACE)}`).join("\n")}` };
 }
 
 const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 const refIn = (value: unknown) => String(value ?? "").replace(/[[\]\s]/g, "").toUpperCase();
 
-/** Adds proof that is new to its place, keeping the limits on places and figures. */
+/** Adds proof that is new to its place, keeping the limits on places and figures. Proof goes first, so context only fills places left without any. */
 function spread(found: PartnerProof[], start: PartnerProof[] = []): PartnerProof[] {
   const out = [...start];
   const placeOf = (t: ProofTarget) => `${t.section}/${t.item}/${t.excerpt !== undefined ? t.text : ""}`;
-  for (const p of found) {
-    if (out.length >= MAX_PROOF) break;
+  for (const p of [...found.filter((f) => !f.level), ...found.filter((f) => f.level)]) {
+    const alike = out.filter((o) => o.level === p.level);
+    if (alike.length >= (p.level ? MAX_CONTEXT : MAX_PROOF)) continue;
     const here = out.filter((o) => placeOf(o.target) === placeOf(p.target));
-    if (here.length >= PROOF_PER_PLACE || here.some((o) => o.shownIds.includes(p.shownIds[0]))) continue;
+    if (here.length >= (p.level ? 1 : PROOF_PER_PLACE) || here.some((o) => o.shownIds.includes(p.shownIds[0]))) continue;
     if (out.filter((o) => o.shownIds.includes(p.shownIds[0])).length >= PLACES_PER_FIGURE) continue;
     out.push(p);
   }
@@ -414,7 +457,8 @@ export function normalizeProof(raw: unknown, ask: Pick<PlanHighlightsAsk, "figur
     const place = ask.places.get(refIn(item?.place));
     if (!place) return [];
     const drop = (reason: string) => { context.onDropped?.(`${place.target.label}: ${reason}`); return []; };
-    if (item?.fit !== "direct") return drop("only related");
+    if (item?.fit !== "direct" && item?.fit !== "context") return drop(item?.fit === "against" ? "argues against it" : "only related");
+    const level = item.fit === "context" ? { level: "context" as const } : {};
     const ids = [...new Set(listOf(item?.figures).flatMap((ref) => ask.figures.get(refIn(ref)) ?? []))];
     const source = sources.find((s) => s.dataset.facts.some((f) => f.id === ids[0]));
     if (!source) return [];
@@ -423,9 +467,11 @@ export function normalizeProof(raw: unknown, ask: Pick<PlanHighlightsAsk, "figur
     if (wrong) return drop(wrong);
     const built = build({
       id: context.newId(),
+      ...level,
       target: place.target,
       sentence: squash(item?.sentence),
       factIds: facts.filter((f, i) => i === 0 || !misplaced(place, f)).slice(0, PROOF_FIGURES).map((f) => f.id),
+      againstIds: [...new Set(listOf(item?.against).flatMap((ref) => ask.figures.get(refIn(ref)) ?? []))].filter((id) => id !== facts[0].id).slice(0, MAX_AGAINST),
     }, sources, context, context.onDropped);
     return built ? [built] : [];
   }));
@@ -440,6 +486,7 @@ export function rebuildProof(raw: unknown, datasets: ResearchDataset[], context:
     if (typeof p?.id !== "string" || factIds.length === 0 || typeof t?.section !== "string" || typeof t.item !== "string") return [];
     const built = build({
       id: p.id.slice(0, 64),
+      ...(p.level === "context" ? { level: "context" as const } : {}),
       target: {
         section: t.section.slice(0, 40), item: t.item.slice(0, 120), label: squash(t.label).slice(0, 120),
         ...(typeof t.text === "string" ? { text: t.text.slice(0, 16) } : {}),
@@ -447,7 +494,9 @@ export function rebuildProof(raw: unknown, datasets: ResearchDataset[], context:
       },
       sentence: squash(p.sentence).slice(0, 240),
       factIds,
+      againstIds: [...new Set(listOf(p?.againstIds).filter((id): id is string => typeof id === "string"))].slice(0, MAX_AGAINST),
       ...(p.edited === true ? { edited: true } : {}),
+      ...(p.level === "context" && p.chosen === true ? { chosen: true as const } : {}),
       ...(p.hidden === true ? { hidden: true } : {}),
     }, sources, context);
     return built ? [built] : [];

@@ -34,6 +34,8 @@ interface Props {
   onChange: (selection: string[]) => void;
   /** What a null selection resolves to, for the generation request. */
   onDefaults: (ids: string[]) => void;
+  /** The library as loaded, so the brief can tell which markets the chosen research covers. */
+  onLibrary?: (datasets: ResearchDatasetSummary[]) => void;
   onManage: (datasetId?: string) => void;
   refreshKey: number;
   /** What the brief says, to suggest other advertisers' research that fits it. */
@@ -45,7 +47,7 @@ interface Props {
   planId?: string;
 }
 
-export function PartnerResearchPicker({ advertiserName, selection, onChange, onDefaults, onManage, refreshKey, brief, pinned, onPinnedChange, planId }: Props) {
+export function PartnerResearchPicker({ advertiserName, selection, onChange, onDefaults, onLibrary, onManage, refreshKey, brief, pinned, onPinnedChange, planId }: Props) {
   const [datasets, setDatasets] = React.useState<ResearchDatasetSummary[] | null>(null);
   const [providers, setProviders] = React.useState<PartnerProvider[] | undefined>(undefined);
   const [showOthers, setShowOthers] = React.useState(false);
@@ -57,7 +59,7 @@ export function PartnerResearchPicker({ advertiserName, selection, onChange, onD
 
   React.useEffect(() => {
     let cancelled = false;
-    api.listResearchDatasets().then((list) => !cancelled && setDatasets(list)).catch(() => !cancelled && setDatasets([]));
+    api.listResearchDatasets().then((list) => { if (!cancelled) { setDatasets(list); onLibrary?.(list); } }).catch(() => !cancelled && setDatasets([]));
     api.getResearchVerticals().then((r) => !cancelled && setVerticals(r.verticals)).catch(() => {});
     api.getPartnerProviders().then((r) => !cancelled && setProviders(r.providers)).catch(() => {});
     return () => { cancelled = true; };

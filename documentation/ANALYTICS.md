@@ -55,6 +55,7 @@ Screens (`page_view`, page path): `/login`, `/brief`, `/saved`, `/plan`, `/scout
 | --- | --- | --- |
 | `login`, `logout` | `method` | Sign-in / sign-out |
 | `plan_generate_start` | `advertiser_name`, `mode`, `quick_mode` | A run starts |
+| `research_markets` | `choice` (`target`, `add`, `keep`), `offered`, `chosen` | The question about markets the research covers is answered |
 | `plan_generate_complete` | same + `duration_sec` | A run delivers a plan |
 | `plan_generate_fail` | same + `duration_sec`, `reason` | A run fails or times out |
 | `plan_open`, `plan_save` | `plan_id`, `advertiser_name` | Opening / explicitly saving a plan |
@@ -90,6 +91,8 @@ first search is part of the upload), `plan_highlights` is the search for what th
 a plan (`detail`: `auto` after a new plan or `manual` from the button, `count`: how many were found), and
 `partner_research` is
 partner research added to a finished plan (`count`: the figures used, `detail`: the partners' ids).
+`partner_conflicts` is a planner's choices on where partner research disagrees with a plan (`count`: how many,
+`detail`: the choices made, such as `partner,adjust`).
 `export` and `slide_generate` carry the format or slide in `detail`. ScoutAI events carry more,
 never the question's text:
 

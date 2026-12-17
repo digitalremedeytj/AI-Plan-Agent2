@@ -100,12 +100,17 @@ import { DataPartnersPanel, DATA_PARTNERS_SECTION } from "./components/DataPartn
 import { CompetitiveLandscapePanel, COMPETITIVE_SECTION } from "./components/CompetitiveLandscapePanel";
 import { AddPartnerResearchModal } from "./components/AddPartnerResearchModal";
 import { PartnerChartsPanel } from "./components/PartnerChartsPanel";
-import { figureUse } from "./research/citedFigures";
+import { ResearchMarketsModal } from "./components/ResearchMarketsModal";
+import { marketsQuestion, withMarkets, type MarketsQuestion } from "./research/researchMarkets";
+import { ConflictReviewModal } from "./components/ConflictReviewModal";
+import { conflictChoiceOf, mixedSource } from "./research/partnerConflicts";
+import { mergeStoryConflicts, unreviewedConflicts } from "./research/partnerConflictFind";
+import { figureUse, planCallouts } from "./research/citedFigures";
 import type { PartnerChart } from "./research/partnerCharts";
 import { clientHighlights, mergePlanHighlights, withPlanHighlights, type PartnerHighlight } from "./research/planHighlights";
 import { summariesNeedUpdate } from "./research/personaSummary";
 import { PersonaSummary } from "./components/PersonaSummary";
-import { keepProof, mergeProof, personaItem, placeProof, type PartnerProof, type PlacedProof } from "./research/partnerProof";
+import { keepProof, mergeProof, personaItem, type PartnerProof } from "./research/partnerProof";
 import { ProofLine } from "./components/ProofLine";
 import { PARTNER_CHARTS_SECTION, PARTNER_PROOF_SECTION } from "./research/partnerSections";
 import { normalizePins } from "./research/partnerData";
@@ -113,7 +118,7 @@ import { DataPartnersExportModal } from "./components/DataPartnersExportModal";
 import type { PartnerSlideKind } from "./research/partnerSlides";
 import { PartnerLogo } from "./components/PartnerLogo";
 import { PartnerEvidenceContext } from "./components/partnerContext";
-import { isPartnerTier, type PartnerProvider } from "./research/partnerData";
+import { isPartnerTier, type PartnerProvider, type ResearchDatasetSummary } from "./research/partnerData";
 import { PastPerformanceModal } from "./components/PastPerformanceModal";
 import { OverviewMetricsTab } from "./components/OverviewMetricsTab";
 import { SettingsDrawer, type SettingsTab } from "./components/SettingsDrawer";
@@ -767,6 +772,12 @@ export default function App() {
   };
   // The difference from the RFP's geography the planner chose to keep, so it is not raised again.
   const [keptGeographyMismatch, setKeptGeographyMismatch] = useState<string | null>(null);
+  // The same for markets the partner research covers: the question already answered, and the one on screen.
+  const [researchMarketsKept, setResearchMarketsKept] = useState<string | null>(null);
+  const [researchLibrary, setResearchLibrary] = useState<ResearchDatasetSummary[]>([]);
+  const [marketsAsk, setMarketsAsk] = useState<{ question: MarketsQuestion; replaceOpenPlan: boolean } | null>(null);
+  // Set by the answer, and run by an effect: the request is built from the brief's state, which has to hold it first.
+  const [runAfterMarkets, setRunAfterMarkets] = useState<{ replaceOpenPlan: boolean } | null>(null);
   const [campaignFocus, setCampaignFocus] = useState("Full-funnel digital media plan");
   // Brief-level media-type picks (product ids). Empty means ScoutAI chooses the mix.
   const [briefMediaTypes, setBriefMediaTypes] = useState<string[]>([]);
@@ -2100,6 +2111,7 @@ export default function App() {
     verticals: briefLabels.verticals,
     verticalsSource: briefLabels.source ?? undefined,
     briefTags: briefLabels.tags,
+    researchMarketsKept: researchMarketsKept ?? undefined,
     targetPersonas: targetPersonas.filter(p => p.trim().length > 0),
     budget,
     campaignLength,
@@ -2285,19 +2297,20 @@ export default function App() {
   const changeProof = (update: (proof: PartnerProof[]) => PartnerProof[]) => {
     setProfileData((prev) => (prev?.partnerEvidence ? { ...prev, partnerEvidence: { ...prev.partnerEvidence, proof: update(prev.partnerEvidence.proof ?? []) } } : prev));
   };
-  // Which partner figure backs up each part of the plan, worked out from the plan as it reads now.
-  const proofByPlace = React.useMemo(() => placeProof(profileData, isShareView ? "client" : "team"), [profileData, isShareView]);
-  /** The proof beside one part of the plan, or nothing. `place` is a key from partnerProof's proofPlaces. */
+  // How partner research helped each part of the plan, worked out from the plan as it reads now.
+  const callouts = React.useMemo(() => planCallouts(profileData, isShareView ? "client" : "team"), [profileData, isShareView]);
+  /** What partner research adds beside one part of the plan, or nothing. `place` is a key from partnerProof's proofPlaces. */
   const proofAt = (place: string, { className = "mt-3", named = false } = {}): React.ReactNode => {
-    const proofs: PlacedProof[] | undefined = proofByPlace.get(place);
-    if (!proofs) return null;
+    const here = callouts.get(place);
+    if (!here) return null;
     return (
       <div data-proof={place} className={className}>
         <ProofLine
-          proofs={proofs}
+          proofs={here.proofs}
+          based={here.based}
           isShareView={isShareView}
           allHidden={hiddenSections.has(PARTNER_PROOF_SECTION)}
-          label={named ? proofs[0].place.target.label : undefined}
+          label={named ? here.place.target.label : undefined}
           onChange={isShareView ? undefined : (id, next) => changeProof((list) => (next ? list.map((p) => (p.id === id ? { ...p, ...next } : p)) : list.filter((p) => p.id !== id)))}
           onKeep={isShareView ? undefined : (placed) => changeProof((list) => list.map((p) => (p.id === placed.proof.id ? keepProof(placed) : p)))}
         />
@@ -2479,6 +2492,18 @@ export default function App() {
   // are saved first, and added to whatever the planner has changed by the time it arrives.
   const [highlightsFor, setHighlightsFor] = useState<string | null>(null);
   const [highlightsError, setHighlightsError] = useState<string | null>(null);
+  // Where the research disagrees with the plan. The window opens by itself once, when a new plan's research
+  // has been read; after that a notice stays until each one is reviewed.
+  const [isConflictReviewOpen, setIsConflictReviewOpen] = useState(false);
+  const [conflictCheckFor, setConflictCheckFor] = useState<string | null>(null);
+  const unreviewed = React.useMemo(() => (isShareView ? 0 : unreviewedConflicts(profileData)), [isShareView, profileData]);
+  // Before the next one, so opening another plan's conflicts is not undone by the plan having changed.
+  React.useEffect(() => { setIsConflictReviewOpen(false); }, [activeSavedId]);
+  React.useEffect(() => {
+    if (!conflictCheckFor) return;
+    setConflictCheckFor(null);
+    if (conflictCheckFor === activeSavedId && unreviewed > 0) setIsConflictReviewOpen(true);
+  }, [conflictCheckFor, activeSavedId, unreviewed]);
   React.useEffect(() => { setHighlightsError(null); }, [activeSavedId]);
   const requestPlanHighlights = async (planId: string, auto: boolean) => {
     if (isShareView) return;
@@ -2486,17 +2511,19 @@ export default function App() {
     setHighlightsError(null);
     try {
       await queueAutoSave(planId);
-      const { highlights, proof, figures } = await api.findPlanHighlights(planId, auto);
+      const { highlights, proof, conflicts, figures } = await api.findPlanHighlights(planId, auto);
       // The planner has opened another plan: this one keeps its Find highlights button.
       if (rationalePlanRef.current !== planId) return;
       setProfileData((prev) => (prev?.partnerEvidence
-        ? { ...prev, partnerEvidence: withPlanHighlights(prev.partnerEvidence, mergePlanHighlights(prev.partnerEvidence.highlights, highlights), figures, mergeProof(prev.partnerEvidence.proof, proof)) }
+        ? { ...prev, partnerEvidence: { ...withPlanHighlights(prev.partnerEvidence, mergePlanHighlights(prev.partnerEvidence.highlights, highlights), figures, mergeProof(prev.partnerEvidence.proof, proof)), conflicts: mergeStoryConflicts(prev.partnerEvidence.conflicts, conflicts) } }
         : prev));
     } catch (err: any) {
       console.error("Could not find the plan's research highlights:", err);
       if (rationalePlanRef.current === planId) setHighlightsError(err?.message || "The highlights could not be found. Try again in a minute.");
     } finally {
       setHighlightsFor((current) => (current === planId ? null : current));
+      // Even when that failed: the charts were compared while the plan was made.
+      if (auto) setConflictCheckFor(planId);
     }
   };
   requestPlanHighlightsRef.current = requestPlanHighlights;
@@ -2858,6 +2885,7 @@ export default function App() {
     setUrl(body.url || "");
     briefLabels.restore(body, saved.advertiserName || "");
     restoreGeographyFromPayload(body);
+    setResearchMarketsKept(typeof body.researchMarketsKept === "string" ? body.researchMarketsKept : null);
     setCampaignFocus(body.campaignFocus || "Full-funnel digital media plan");
     const restoredMediaTypes = Array.isArray(body.briefMediaTypes) ? body.briefMediaTypes.filter((id: unknown) => typeof id === "string") : [];
     setBriefMediaTypes(restoredMediaTypes);
@@ -3564,6 +3592,30 @@ export default function App() {
     }
   };
 
+  React.useEffect(() => {
+    if (!runAfterMarkets) return;
+    setRunAfterMarkets(null);
+    handleGenerate(undefined, undefined, { ...runAfterMarkets, marketsAnswered: true });
+  }, [runAfterMarkets]);
+
+  const answerMarkets = (chosen: string[] | null) => {
+    if (!marketsAsk) return;
+    const { question, replaceOpenPlan } = marketsAsk;
+    track("research_markets", { choice: chosen ? (question.adds ? "add" : "target") : "keep", offered: question.markets.length, chosen: chosen?.length ?? 0 });
+    if (chosen) {
+      const geo = withMarkets(question, geoTargets, chosen);
+      setGeographyType(geo.type);
+      setGeoTargets(geo.targets);
+      setGeoUnrecognized([]);
+      setGeoUploadNotice(null);
+      setGeographySource("planner");
+    } else {
+      setResearchMarketsKept(question.key);
+    }
+    setMarketsAsk(null);
+    setRunAfterMarkets({ replaceOpenPlan });
+  };
+
   // Submit handler
   const canSubmitBrief = !loading && !(briefMode === "upload" && (
     isParsingPlan || !uploadedFileName || (!uploadedFileText && !rfpAnalysis && extractedPlacements.length === 0)
@@ -3574,7 +3626,7 @@ export default function App() {
   const handleGenerate = async (
     e?: React.FormEvent,
     typeOverride?: string,
-    { pinBrief = false, resume, replaceOpenPlan = false }: { pinBrief?: boolean; resume?: { checkpoint: unknown; body: Record<string, unknown> }; replaceOpenPlan?: boolean } = {},
+    { pinBrief = false, resume, replaceOpenPlan = false, marketsAnswered = false }: { pinBrief?: boolean; marketsAnswered?: boolean; resume?: { checkpoint: unknown; body: Record<string, unknown> }; replaceOpenPlan?: boolean } = {},
   ) => {
     if (e) e.preventDefault();
     // Regenerating a plan whose Brief of Record a planner edited keeps their brief. A run from the
@@ -3605,12 +3657,26 @@ export default function App() {
     }
 
     // Asked once more here, since a run takes minutes and every number in it is sized to the geography.
-    if (!typeOverride && !resume && geoMismatch) {
+    if (!typeOverride && !resume && !marketsAnswered && geoMismatch) {
       if (!window.confirm(`The RFP targets ${geoMismatch.rfp}, but this plan is set to ${geoMismatch.brief}. Generate for ${geoMismatch.brief} anyway?`)) {
         document.getElementById("brief-geography")?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
       setKeptGeographyMismatch(geoMismatch.key);
+    }
+
+    // Not asked of a rerun that keeps its brief: a retry, "Stricter Sourcing" or a pinned Brief of Record.
+    if (!typeOverride && !resume && !pinBrief && !marketsAnswered && (liveDisplaySettings ?? planningSettings).askResearchMarkets !== false) {
+      const question = marketsQuestion(researchLibrary, {
+        advertiserName,
+        researchIds: researchSelection ?? researchDefaults,
+        geography: { type: geographyType, targets: geoTargets },
+        answered: researchMarketsKept,
+      });
+      if (question) {
+        setMarketsAsk({ question, replaceOpenPlan });
+        return;
+      }
     }
 
     // "Regenerate This Plan" writes the run over the open plan rather than beside it. Its pending
@@ -3718,6 +3784,7 @@ export default function App() {
           verticals: briefLabels.verticals,
           verticalsSource: briefLabels.source ?? undefined,
           briefTags: briefLabels.tags,
+          researchMarketsKept: researchMarketsKept ?? undefined,
           budget,
           campaignLength,
         },
@@ -3855,11 +3922,24 @@ export default function App() {
     refreshPlans().catch(() => undefined);
     setResearchLibraryVersion((v) => v + 1);
     setIsPartnerResearchOpen(false);
+    setConflictCheckFor(result.plan.id);
     const missed = result.missedPins || [];
     const notes = [result.stale.length > 0
       ? `Partner research added. ${result.stale.length} rewritten section${result.stale.length === 1 ? " was" : "s were"} skipped because ${result.stale.length === 1 ? "it was" : "they were"} edited while the changes were prepared.`
       : "", missed.length > 0 ? `Pinned but not used: ${missed.join(" ")}` : ""].filter(Boolean);
     setActionError(notes.length > 0 ? notes.join(" ") : null);
+  };
+
+  const handleConflictsApplied = (plan: api.StoredPlan) => {
+    const profile = plan.payload.profile as AudienceProfile | undefined;
+    if (profile) {
+      markPlanPersisted(plan);
+      profileDataRef.current = profile;
+      lastAutoSavedProfileRef.current = profile;
+      setProfileData(profile);
+    }
+    refreshPlans().catch(() => undefined);
+    setIsConflictReviewOpen(false);
   };
 
   const handleAuditApplied = (result: { plan: api.StoredPlan; applied: number; stale: number; verifyError: string | null }) => {
@@ -4232,6 +4312,7 @@ export default function App() {
     setGeoUploadNotice(null);
     setGeographySource("default");
     setKeptGeographyMismatch(null);
+    setResearchMarketsKept(null);
     setCampaignFocus("Full-funnel digital media plan");
     setBriefMediaTypes([]);
     setIsPickingMediaTypes(false);
@@ -6196,6 +6277,7 @@ export default function App() {
                     selection={researchSelection}
                     onChange={setResearchSelection}
                     onDefaults={setResearchDefaults}
+                    onLibrary={setResearchLibrary}
                     onManage={(datasetId) => setResearchLibraryTarget(datasetId ?? null)}
                     refreshKey={researchLibraryVersion}
                     brief={researchBrief}
@@ -8841,15 +8923,15 @@ export default function App() {
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-6">
                             <AgeChart
                               data={profileData.demographics.ageChartData}
-                              source={profileData.demographics.ageChartData[0]?.source || ""}
+                              source={mixedSource(profileData.demographics.ageChartData) || profileData.demographics.ageChartData[0]?.source || ""}
                             />
                             <GenderChart
                               data={profileData.demographics.genderChartData}
-                              source={profileData.demographics.genderChartData[0]?.source || ""}
+                              source={mixedSource(profileData.demographics.genderChartData) || profileData.demographics.genderChartData[0]?.source || ""}
                             />
                             <IncomeChart
                               data={profileData.demographics.incomeChartData}
-                              source={profileData.demographics.incomeChartData[0]?.source || ""}
+                              source={mixedSource(profileData.demographics.incomeChartData) || profileData.demographics.incomeChartData[0]?.source || ""}
                             />
                           </div>
 
@@ -9031,6 +9113,7 @@ export default function App() {
                     onExport={() => setPartnerExportKind("partners")}
                     onChangeHighlights={isShareView ? undefined : handleChangeHighlights}
                     onRevealProof={revealPersonaProof}
+                    onReviewConflicts={activeSavedId && !isShareView ? () => setIsConflictReviewOpen(true) : undefined}
                     onFind={activeSavedId && partnerEvidence.figures ? () => requestPlanHighlights(activeSavedId, false) : undefined}
                     finding={highlightsFor !== null && highlightsFor === activeSavedId}
                     findError={highlightsError}
@@ -10550,6 +10633,32 @@ export default function App() {
         />
       )}
 
+      {marketsAsk && (
+        <ResearchMarketsModal
+          question={marketsAsk.question}
+          targets={geoTargets}
+          onTarget={(ids) => answerMarkets(ids)}
+          onKeep={() => answerMarkets(null)}
+          onCancel={() => setMarketsAsk(null)}
+        />
+      )}
+
+      {isConflictReviewOpen && activeSavedId && !isShareView && (
+        <ConflictReviewModal
+          planId={activeSavedId}
+          profile={profileData}
+          defaultChoice={conflictChoiceOf(planningSettings.partnerConflictChoice)}
+          getRevision={async () => {
+            await queueAutoSave(activeSavedId);
+            const revision = activePlanRevisionRef.current;
+            if (revision === null) throw new Error("Save the plan first.");
+            return revision;
+          }}
+          onClose={() => setIsConflictReviewOpen(false)}
+          onApplied={handleConflictsApplied}
+        />
+      )}
+
       {isAuditModalOpen && activeSavedId && (
         <PlanAuditModal
           planId={activeSavedId}
@@ -10570,6 +10679,14 @@ export default function App() {
           planTitle={shareModalPlan.title}
           isShared={shareModalPlan.isShared}
           shareToken={shareModalPlan.shareToken}
+          unreviewedConflicts={shareModalPlan.id === activeSavedId ? unreviewed : undefined}
+          onReviewConflicts={async () => {
+            const { id } = shareModalPlan;
+            setIsShareModalOpen(false);
+            setShareModalPlan(null);
+            if (id !== activeSavedId) await handleLoadSavedProfile({ id });
+            setConflictCheckFor(id);
+          }}
           onShareStatusChanged={(isShared, shareToken) => {
             setPlanSummaries((prev) =>
               prev.map((p) =>
